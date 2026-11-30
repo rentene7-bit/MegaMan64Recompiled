@@ -5,25 +5,24 @@
 
 #include "RmlUi/Core.h"
 
-#include <chrono>
+#include <atomic>
 
 namespace {
 
 recompui::ContextId title_context = recompui::ContextId::null();
 bool title_ready = false;
-bool title_shown = false;
-bool title_dismissed = false;
-bool title_queued = false;
+std::atomic<bool> title_shown{false};
+std::atomic<bool> title_dismissed{false};
 
 void hide_title() {
-    if (!title_shown || title_context == recompui::ContextId::null()) {
-        title_shown = false;
+    if (!title_shown.load() || title_context == recompui::ContextId::null()) {
+        title_shown.store(false);
         return;
     }
     if (recompui::is_context_shown(title_context)) {
         recompui::hide_context(title_context);
     }
-    title_shown = false;
+    title_shown.store(false);
 }
 
 } // namespace
@@ -43,37 +42,38 @@ void remaster_ui::init() {
 
 void remaster_ui::show_title_overlay() {
     init();
-    if (!title_ready || title_shown) {
+    if (!title_ready || title_shown.load()) {
         return;
     }
     title_context.set_captures_input(false);
     title_context.set_captures_mouse(false);
     recompui::show_context(title_context, "");
-    title_shown = true;
-    title_shown_at = std::chrono::steady_clock::now();
+    title_shown.store(true);
 }
 
 void remaster_ui::on_game_buttons(uint16_t buttons) {
-    if (!title_shown || (buttons & (0x8000u | 0x1000u)) == 0) {
+    /* Game thread. Only record the press. draw_hook applies it on the UI thread. */
+    if (!title_shown.load() || (buttons & (0x8000u | 0x1000u)) == 0) {
         return;
     }
-    title_dismissed = true;
-    zelda64::dispatch_on_ui_thread([] { hide_title(); });
+    title_dismissed.store(true);
 }
 
 void remaster_ui::on_frame(bool game_started) {
     if (!game_started) {
-        title_dismissed = false;
-        if (title_shown) {
-            zelda64::dispatch_on_ui_thread([] { hide_title(); });
+        title_dismissed.store(false);
+        if (title_shown.load()) {
+            hide_title();
         }
         return;
     }
-    if (!title_dismissed && !title_shown && !title_queued) {
-        title_queued = true;
-        zelda64::dispatch_on_ui_thread([] {
-            title_queued = false;
-            remaster_ui::show_title_overlay();
-        });
+    if (title_dismissed.load()) {
+        if (title_shown.load()) {
+            hide_title();
+        }
+        return;
+    }
+    if (!title_shown.load()) {
+        show_title_overlay();
     }
 }
