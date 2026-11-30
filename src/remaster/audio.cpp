@@ -51,6 +51,10 @@ bool pull_voice_frames(Playback& play, int16_t* dst, size_t frames) {
             if (!got) {
                 break;
             }
+            if ((raw[18] & 0x80) != 0) {
+                play.sector = play.sector_count;
+                break;
+            }
             if (raw[17] != play.channel || (raw[18] & 0x04) == 0) {
                 continue;
             }
@@ -111,12 +115,11 @@ bool pull_cdda_frames(Playback& play, int16_t* dst, size_t frames) {
     return filled > 0;
 }
 
-void mix_source(float* dst, size_t dst_frames, uint32_t dst_rate, const int16_t* src, size_t src_frames, int src_rate, float gain) {
+void mix_source(float* dst, size_t dst_frames, uint32_t dst_rate, const int16_t* src, size_t src_frames, int src_rate, float gain, double& cursor) {
     if (dst == nullptr || src == nullptr || dst_frames == 0 || src_frames == 0 || dst_rate == 0 || src_rate <= 0 || gain == 0.0f) {
         return;
     }
     const double step = static_cast<double>(src_rate) / static_cast<double>(dst_rate);
-    double cursor = 0.0;
     for (size_t i = 0; i < dst_frames; i++) {
         if (cursor + 1.0 >= static_cast<double>(src_frames)) {
             break;
@@ -204,28 +207,49 @@ void mix_audio(float* interleaved_stereo, size_t frames, uint32_t sample_rate) {
     if (!playback.voice && !playback.music) {
         return;
     }
-    /* Pull a little extra so resampling does not run dry on this callback. */
-    const size_t src_frames = frames + 8;
-    std::vector<int16_t> src(src_frames * 2);
-    bool produced = false;
-    int rate = playback.rate_hz;
-    if (playback.voice) {
-        produced = pull_voice_frames(playback, src.data(), src_frames);
-    } else if (playback.music && ps1_music_enabled()) {
-        produced = pull_cdda_frames(playback, src.data(), src_frames);
+    const int rate = playback.rate_hz > 0 ? playback.rate_hz : 37800;
+    const double step = static_cast<double>(rate) / static_cast<double>(sample_rate);
+    if (playback.decoded_pos > 0 && playback.decoded_pos < playback.decoded.size()) {
+        playback.decoded.erase(playback.decoded.begin(), playback.decoded.begin() + static_cast<std::ptrdiff_t>(playback.decoded_pos));
+    } else if (playback.decoded_pos >= playback.decoded.size()) {
+        playback.decoded.clear();
     }
-    if (!produced) {
+    playback.decoded_pos = 0;
+    const size_t have = playback.decoded.size() / 2;
+    const size_t need = static_cast<size_t>(std::ceil(static_cast<double>(frames) * step)) + 2;
+    if (have < need) {
+        const size_t missing = need - have;
+        std::vector<int16_t> kept = playback.decoded;
+        playback.decoded.clear();
+        std::vector<int16_t> more(missing * 2);
+        if (playback.voice) {
+            pull_voice_frames(playback, more.data(), missing);
+        } else if (playback.music && ps1_music_enabled()) {
+            pull_cdda_frames(playback, more.data(), missing);
+        }
+        std::vector<int16_t> tail;
+        if (playback.decoded_pos < playback.decoded.size()) {
+            tail.assign(playback.decoded.begin() + static_cast<std::ptrdiff_t>(playback.decoded_pos), playback.decoded.end());
+        }
+        playback.decoded = std::move(kept);
+        playback.decoded.insert(playback.decoded.end(), more.begin(), more.end());
+        playback.decoded.insert(playback.decoded.end(), tail.begin(), tail.end());
+        playback.decoded_pos = 0;
+    }
+    if (playback.decoded.size() < 4) {
         return;
     }
-    if (playback.voice && !motion_comfort()) {
-        /* One short delay tap. Cheap enough for a shared-memory GPU machine, and skipped by motion comfort. */
-        for (size_t i = 4; i < src.size(); i++) {
-            const int mixed = src[i] + src[i - 4] / 6;
-            src[i] = static_cast<int16_t>(std::clamp(mixed, -32768, 32767));
-        }
-    }
     const float gain = output_gain * (playback.voice ? 0.9f : 0.55f);
-    mix_source(interleaved_stereo, frames, sample_rate, src.data(), src_frames, rate, gain);
+    const size_t src_frames = playback.decoded.size() / 2;
+    mix_source(interleaved_stereo, frames, sample_rate, playback.decoded.data(), src_frames, rate, gain, playback.resample_pos);
+    const size_t consumed = static_cast<size_t>(playback.resample_pos);
+    if (consumed > 0 && consumed < src_frames) {
+        playback.decoded.erase(playback.decoded.begin(), playback.decoded.begin() + static_cast<std::ptrdiff_t>(consumed * 2));
+        playback.resample_pos -= static_cast<double>(consumed);
+    } else if (consumed >= src_frames) {
+        playback.decoded.clear();
+        playback.resample_pos = 0.0;
+    }
 }
 
 } // namespace remaster

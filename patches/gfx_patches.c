@@ -279,7 +279,7 @@ RECOMP_PATCH void func_800276EC_2AEC(s32 arg0) {
                     lry = D_800A6C9C_8209C;
                 }
                 gDPSetScissor(D_801A90F0_1844F0++, G_SC_NON_INTERLACE, ulx, uly, lrx, lry);
-                if ((s_remaster_flags & REMASTER_FLAG_WIDESCREEN) != 0) {
+                if (gfxContextIndex == 0 && (s_remaster_flags & REMASTER_FLAG_WIDESCREEN) != 0) {
                     float original_aspect = (float)SCREEN_WIDTH / (float)SCREEN_HEIGHT;
                     float cur_aspect = recomp_get_target_aspect_ratio(original_aspect);
                     if (cur_aspect > original_aspect + 0.02f) {

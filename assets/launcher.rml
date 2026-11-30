@@ -59,6 +59,7 @@
 				</div>
 				<div class="bottom-left">
 					<label>v{{version_number}}</label>
+					<label>Unofficial fan project, not affiliated with Capcom</label>
 				</div>
 			</div>
 		</div>

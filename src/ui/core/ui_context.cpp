@@ -435,7 +435,12 @@ void recompui::ContextId::process_updates() {
                 continue;
             }
 
-            // Perform the text update.
+            static std::unordered_map<uint32_t, std::string> rml_cache;
+            auto& cached = rml_cache[resource.slot_id];
+            if (cached == text) {
+                continue;
+            }
+            cached = text;
             static_cast<Element*>(cur_resource->get())->base->SetInnerRML(text);
         }
         // Otherwise we use the element pointer, but we need to validate that it still exists before doing so.

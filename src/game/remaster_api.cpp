@@ -7,10 +7,15 @@
 #endif
 
 #include <atomic>
+#include <cstring>
 
 namespace {
 
 std::atomic<int32_t> g_player_guest{0};
+int32_t g_scaled_victim = 0;
+int32_t g_scaled_player = 0;
+int g_scaled_amount = 0;
+bool g_scaled_hit = false;
 
 bool guest_ram(int32_t address) {
     const uint32_t value = static_cast<uint32_t>(address);
@@ -22,6 +27,7 @@ void remember_player(uint8_t* rdram, int32_t player) {
         return;
     }
     g_player_guest.store(player);
+    g_scaled_hit = false;
     const int hp = MEM_H(0x6E, player);
     remaster::note_actor_hp(0, hp);
     /* Absolute address confirmed on pc1. 0 is Remove, 2 is Machine Buster. */
@@ -29,6 +35,8 @@ void remember_player(uint8_t* rdram, int32_t player) {
     const int pending = remaster::take_equipped_weapon_write();
     if (pending >= 0 && pending <= 255) {
         MEM_BU(0, equipped_at) = static_cast<uint8_t>(pending);
+        const int64_t mirror = static_cast<int64_t>(static_cast<int32_t>(0x80204DFF));
+        MEM_BU(0, mirror) = static_cast<uint8_t>(pending);
     }
     remaster::note_equipped_weapon(MEM_BU(0, equipped_at));
 }
@@ -50,7 +58,23 @@ extern "C" void remaster_scale_damage(uint8_t* rdram, recomp_context* ctx) {
     const int32_t amount = static_cast<int32_t>(ctx->r17);
     const bool known = guest_ram(player);
     const bool is_player = known && victim == player;
-    const int scaled = remaster::scale_damage_amount(known, is_player, amount);
+    /* Both hurt sites call this. A second call in the same player tick sees the
+     * scaled amount and must not scale it again. Unknown victims are left alone
+     * so Easy's outgoing boost cannot land on the player. */
+    if (is_player && g_scaled_hit && victim == g_scaled_victim && player == g_scaled_player && amount == g_scaled_amount) {
+        return;
+    }
+    if (!is_player) {
+        return;
+    }
+    int scaled = remaster::scale_damage_amount(true, true, amount);
+    if (amount > 0 && scaled > amount) {
+        scaled = amount;
+    }
+    g_scaled_victim = victim;
+    g_scaled_player = player;
+    g_scaled_amount = scaled;
+    g_scaled_hit = true;
     ctx->r17 = static_cast<gpr>(static_cast<int64_t>(scaled));
 }
 
@@ -88,22 +112,41 @@ extern "C" void remaster_bilerp_mode(uint8_t* rdram, recomp_context* ctx) {
     _return(ctx, remaster::bilerp_mode());
 }
 
+int16_t read_swapped_s16(const void* pointer) {
+    const auto addr = reinterpret_cast<uintptr_t>(pointer) ^ static_cast<uintptr_t>(2);
+    int16_t value = 0;
+    std::memcpy(&value, reinterpret_cast<const void*>(addr), sizeof(value));
+    return value;
+}
+
+void write_swapped_s16(void* pointer, int16_t value) {
+    const auto addr = reinterpret_cast<uintptr_t>(pointer) ^ static_cast<uintptr_t>(2);
+    std::memcpy(reinterpret_cast<void*>(addr), &value, sizeof(value));
+}
+
 extern "C" void remaster_adjust_fog(uint8_t* rdram, recomp_context* ctx) {
     s16* start = _arg<0, s16*>(rdram, ctx);
     s16* end = _arg<1, s16*>(rdram, ctx);
     if (start == nullptr || end == nullptr) {
         return;
     }
-    remaster::adjust_fog(*start, *end);
+    /* Guest halfwords are stored at address^2. A plain load reads the neighbor. */
+    int16_t fog_start = read_swapped_s16(start);
+    int16_t fog_end = read_swapped_s16(end);
+    remaster::adjust_fog(fog_start, fog_end);
+    if (fog_end <= fog_start) {
+        fog_end = static_cast<int16_t>(fog_start == 32767 ? fog_start : fog_start + 1);
+    }
+    write_swapped_s16(start, fog_start);
+    write_swapped_s16(end, fog_end);
 }
 
 extern "C" void remaster_scale_projection(uint8_t* rdram, recomp_context* ctx) {
-    void* matrix = _arg<0, void*>(rdram, ctx);
-    int width = 0;
-    int height = 0;
-    recompui::get_window_size(width, height);
-    const float aspect = height > 0 ? static_cast<float>(width) / static_cast<float>(height) : (4.0f / 3.0f);
-    remaster::scale_projection_matrix(matrix, remaster::widescreen_scale_q8(aspect));
+    (void)rdram;
+    (void)ctx;
+    /* The graphics option defaults to RT64 Expand, which already widens the view.
+     * Scaling the guest matrix on top of that was not verified, so this path stays off.
+     * scale_projection_matrix itself reads m00 with the halfword swap if it is used later. */
 }
 
 extern "C" void remaster_set_cutscene_active(uint8_t* rdram, recomp_context* ctx) {
@@ -125,10 +168,38 @@ extern "C" void remaster_text_pointer(uint8_t* rdram, recomp_context* ctx) {
         if (guest < 0x80000000u || guest >= 0x80800000u) {
             break;
         }
-        upcoming[i] = MEM_BU(0, static_cast<int64_t>(at));
+        upcoming[i] = MEM_BU(0, static_cast<int64_t>(static_cast<int32_t>(at)));
+        if (upcoming[i] == 0) {
+            break;
+        }
         count++;
     }
-    ctx->r2 = static_cast<gpr>(static_cast<int64_t>(pointer + remaster::dialogue_extra_advance(upcoming, count)));
+    ctx->r2 = static_cast<gpr>(static_cast<int64_t>(static_cast<int32_t>(pointer + remaster::dialogue_extra_advance(upcoming, count))));
+}
+
+extern "C" void remaster_shrink_wait(uint8_t* rdram, recomp_context* ctx) {
+    (void)rdram;
+    int32_t value = static_cast<int32_t>(ctx->r2);
+    if (value < 0) {
+        value = 0;
+    }
+    int cut = 0;
+    switch (remaster::text_speed()) {
+    case remaster::TextSpeed::Normal:
+        cut = 0;
+        break;
+    case remaster::TextSpeed::Instant:
+        cut = value;
+        break;
+    case remaster::TextSpeed::Fast:
+    default:
+        cut = 2;
+        break;
+    }
+    if (cut > value) {
+        cut = value;
+    }
+    ctx->r2 = static_cast<gpr>(static_cast<uint32_t>(value - cut));
 }
 
 extern "C" void remaster_play_voice(uint8_t* rdram, recomp_context* ctx) {
