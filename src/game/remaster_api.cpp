@@ -11,9 +11,12 @@
 
 namespace {
 
+#ifndef MM64R_ADDON_B_EXPERIMENTS
+#define MM64R_ADDON_B_EXPERIMENTS 0
+#endif
+
 std::atomic<int32_t> g_player_guest{0};
 int g_sunken_hp_before = -1;
-int g_custodian_slot = -1;
 
 int64_t guest_at(uint32_t address) {
     return static_cast<int64_t>(static_cast<int32_t>(address));
@@ -78,26 +81,17 @@ void place_enemy(uint8_t* rdram, int slot, int x, int y, int z) {
     MEM_W(remaster::addons::kActorPosX, guest) = x;
     MEM_W(remaster::addons::kActorPosY, guest) = y;
     MEM_W(remaster::addons::kActorPosZ, guest) = z;
+    /* Integer copy documented beside the 16.16 position. */
+    MEM_H(remaster::addons::kActorIntX, guest) = static_cast<int16_t>(x >> 16);
+    MEM_H(remaster::addons::kActorIntY, guest) = static_cast<int16_t>(y >> 16);
+    MEM_H(remaster::addons::kActorIntZ, guest) = static_cast<int16_t>(z >> 16);
 }
 
 int64_t enemy_guest(int slot) {
     return guest_at(remaster::addons::kEnemyPool + static_cast<uint32_t>(slot) * remaster::addons::kEnemyStride);
 }
 
-uint32_t enemy_mask(uint8_t* rdram) {
-    const uint32_t mask = static_cast<uint32_t>(MEM_W(0, guest_at(remaster::addons::kEnemyLiveMask)));
-    if (mask != 0) return mask;
-    /* Spawn func_8004EEAC (0x9C) and despawn func_8004F418 (0x70) keep this
-     * word. When it is 0, a slot with a header and positive HP is still live. */
-    uint32_t built = 0;
-    for (int slot = 0; slot < remaster::addons::kEnemySlots; ++slot) {
-        const int64_t actor = enemy_guest(slot);
-        if (MEM_W(0, actor) == 0 || MEM_H(0x6E, actor) <= 0) continue;
-        built |= 0x80000000u >> slot;
-    }
-    return built;
-}
-
+#if MM64R_ADDON_B_EXPERIMENTS
 void set_enemy_live(uint8_t* rdram, int slot, bool on) {
     const uint32_t bit = 0x80000000u >> slot;
     const int64_t at = guest_at(remaster::addons::kEnemyLiveMask);
@@ -115,24 +109,23 @@ int free_enemy_slot(uint8_t* rdram) {
     }
     return -1;
 }
+#endif
 
-/* A class-0x03 slot the current room is already updating. Nothing is kept
- * across rooms: the other room's table indexes crash func_8004BFB0. */
+/* A class-0x03 slot the current room is already updating. */
 int room_fighter_source(uint8_t* rdram) {
     const uint32_t mask = static_cast<uint32_t>(MEM_W(0, guest_at(remaster::addons::kEnemyLiveMask)));
-    int dormant = -1;
     for (int slot = 0; slot < remaster::addons::kEnemySlots; slot++) {
         if (!remaster::addons::enemy_live(mask, slot)) continue;
         const uint32_t header = static_cast<uint32_t>(MEM_W(0, enemy_guest(slot)));
         if (!remaster::addons::actor_header_dispatches(header)) continue;
         if (MEM_H(0x6E, enemy_guest(slot)) > 0) return slot;
-        if (dormant < 0) dormant = slot;
     }
-    return dormant;
+    return -1;
 }
 
 /* Duplicate that slot, then set the live bit. A blank or class-1 slot is never
  * marked live. func_8004EEAC's header 00200000 has no update function. */
+#if MM64R_ADDON_B_EXPERIMENTS
 int duplicate_room_fighter(uint8_t* rdram) {
     const int src = room_fighter_source(rdram);
     const int dst = free_enemy_slot(rdram);
@@ -156,6 +149,7 @@ int duplicate_room_fighter(uint8_t* rdram) {
     set_enemy_live(rdram, dst, true);
     return dst;
 }
+#endif
 
 uint32_t fighters_now(uint8_t* rdram) {
     const uint32_t raw = static_cast<uint32_t>(MEM_W(0, guest_at(remaster::addons::kEnemyLiveMask)));
@@ -169,6 +163,54 @@ uint32_t fighters_now(uint8_t* rdram) {
         type[slot] = MEM_BU(0, enemy_guest(slot));
     }
     return remaster::addons::fighter_slots(raw, hp, type, remaster::addons::kEnemySlots);
+}
+
+struct ActorTag {
+    int slot = -1;
+    uint32_t header = 0;
+    int area = -1;
+    int room = -1;
+    bool raised = false;
+};
+
+ActorTag g_mimic_tag;
+
+void drop_tag(ActorTag& tag) { tag = {}; }
+
+void refresh_tag(uint8_t* rdram, ActorTag& tag, int area, int room) {
+    if (tag.slot < 0) return;
+    if (tag.area != area || tag.room != room) {
+        drop_tag(tag);
+        return;
+    }
+    const uint32_t mask = static_cast<uint32_t>(MEM_W(0, guest_at(remaster::addons::kEnemyLiveMask)));
+    if (!remaster::addons::enemy_live(mask, tag.slot)) {
+        drop_tag(tag);
+        return;
+    }
+    const uint32_t header = static_cast<uint32_t>(MEM_W(0, enemy_guest(tag.slot)));
+    const int cls = static_cast<int>((header >> 24) & 0xffu);
+    if (cls != remaster::addons::kSlotClassFighter || header != tag.header) drop_tag(tag);
+}
+
+bool move_room_fighter(uint8_t* rdram, ActorTag& tag, int area, int room, int x, int y, int z, int extra_hp) {
+    refresh_tag(rdram, tag, area, room);
+    if (tag.raised && tag.slot >= 0) return true;
+    const int slot = room_fighter_source(rdram);
+    if (slot < 0) return false;
+    const uint32_t header = static_cast<uint32_t>(MEM_W(0, enemy_guest(slot)));
+    place_enemy(rdram, slot, x, y, z);
+    if (!tag.raised) {
+        int hp = MEM_H(0x6E, enemy_guest(slot)) + extra_hp;
+        if (hp > 32767) hp = 32767;
+        MEM_H(0x6E, enemy_guest(slot)) = static_cast<int16_t>(hp);
+    }
+    tag.slot = slot;
+    tag.header = header;
+    tag.area = area;
+    tag.room = room;
+    tag.raised = true;
+    return true;
 }
 
 void addon_flag_raise(uint8_t* rdram, int id) {
@@ -207,6 +249,12 @@ extern "C" void remaster_addons_on_player(uint8_t* rdram, recomp_context* ctx) {
     remaster::addons::note_neighbor(bits);
     remaster::addons::note_underwater(area, entrance, bits.coolant);
     remaster::addons::on_world(area, entrance, frames);
+    static int seen_room = -1;
+    const int serial = remaster::addons::room_serial();
+    if (serial != seen_room) {
+        g_sunken_hp_before = -1;
+        seen_room = serial;
+    }
     const int32_t player_now = static_cast<int32_t>(remaster::addons::kPlayerGuest);
     const int hp_now = MEM_H(0x6E, player_now);
     if (g_sunken_hp_before >= 0) {
@@ -233,70 +281,39 @@ extern "C" void remaster_addons_on_player(uint8_t* rdram, recomp_context* ctx) {
     for (int i = 0; i < move_count; i++) {
         place_enemy(rdram, moves[i].slot, moves[i].x, moves[i].y, moves[i].z);
     }
-    if (remaster::addons::mimic_slot() >= 0) {
-        const int64_t actor = enemy_guest(remaster::addons::mimic_slot());
-        int hp = MEM_H(0x6E, actor);
-        if ((pressed & remaster::addons::kFireButton) != 0 && hp > 0) {
-            hp -= 8;
-            if (hp < 0) hp = 0;
-            MEM_H(0x6E, actor) = static_cast<int16_t>(hp);
-        }
-        if (hp <= 0 || !remaster::addons::enemy_live(fought, remaster::addons::mimic_slot())) {
-            set_enemy_live(rdram, remaster::addons::mimic_slot(), false);
-            remaster::addons::note_mimic_alive(false);
-        }
+    const int mimic_before = g_mimic_tag.slot;
+    refresh_tag(rdram, g_mimic_tag, area, entrance);
+    if (mimic_before >= 0 && g_mimic_tag.slot < 0) {
+        remaster::addons::note_mimic_alive(false);
     }
-    if (!remaster::addons::custodian_ready() || remaster::addons::custodian_beaten()) {
-        if (g_custodian_slot >= 0) {
-            set_enemy_live(rdram, g_custodian_slot, false);
-            g_custodian_slot = -1;
-        }
-    } else if (g_custodian_slot < 0) {
-        g_custodian_slot = duplicate_room_fighter(rdram);
-        if (g_custodian_slot >= 0) {
-            remaster::addons::note_custodian_actor_placed();
-            int spot_x = 0;
-            int spot_y = 0;
-            int spot_z = 0;
-            int spot_hp = 0;
-            remaster::addons::custodian_spot(&spot_x, &spot_y, &spot_z, &spot_hp);
-            place_enemy(rdram, g_custodian_slot, spot_x, spot_y, spot_z);
-            MEM_H(0x6E, enemy_guest(g_custodian_slot)) = static_cast<int16_t>(spot_hp);
-        }
-    } else {
-        const int64_t actor = enemy_guest(g_custodian_slot);
-        int hp = MEM_H(0x6E, actor);
-        /* Class 0 has no hitbox, so a B press in this room is the shot. */
-        if ((pressed & remaster::addons::kFireButton) != 0 && hp > 0) {
-            hp -= 8;
-            if (hp < 0) hp = 0;
-            MEM_H(0x6E, actor) = static_cast<int16_t>(hp);
-        }
-        if (hp <= 0) {
-            set_enemy_live(rdram, g_custodian_slot, false);
-            g_custodian_slot = -1;
-            remaster::addons::note_custodian_down();
-        } else {
-            int spot_x = 0;
-            int spot_y = 0;
-            int spot_z = 0;
-            int spot_hp = 0;
-            remaster::addons::custodian_spot(&spot_x, &spot_y, &spot_z, &spot_hp);
-            (void)spot_hp;
-            place_enemy(rdram, g_custodian_slot, spot_x, spot_y, spot_z);
-            set_enemy_live(rdram, g_custodian_slot, true);
-        }
+#if MM64R_ADDON_B_EXPERIMENTS
+    if ((pressed & remaster::addons::kFireButton) != 0 && g_mimic_tag.slot >= 0) {
+        int hp = MEM_H(0x6E, enemy_guest(g_mimic_tag.slot));
+        if (hp > 8) MEM_H(0x6E, enemy_guest(g_mimic_tag.slot)) = static_cast<int16_t>(hp - 8);
     }
+#else
+    (void)pressed;
+#endif
     const int settled = remaster::addons::settle_zenny(zenny);
     if (settled != zenny) {
         MEM_H(0, guest_at(0x801BC406)) = static_cast<int16_t>(static_cast<uint16_t>(settled));
     }
 
-    for (int id : remaster::addons::flag_writes()) {
-        addon_flag_raise(rdram, id);
+    static bool adopted_flags = false;
+    if (!adopted_flags) {
+        for (int id = remaster::addons::kFlagLo; id <= remaster::addons::kFlagHi; ++id) {
+            if (addon_flag_set(rdram, id)) remaster::addons::adopt_saved_flag(id, true);
+        }
+        adopted_flags = true;
+    }
+    static uint64_t raised_sig = 0;
+    const remaster::addons::FlagSpan span = remaster::addons::current_flags();
+    if (span.signature != raised_sig) {
+        for (int i = 0; i < span.count; i++) addon_flag_raise(rdram, span.ids[i]);
+        raised_sig = span.signature;
     }
 
-    const remaster::addons::RgbTint tint = remaster::addons::scene_tint();
+    const remaster::addons::RgbTint tint = remaster::addons::scene_tint(!remaster::cutscene_active());
     if (tint.active) {
         /* GfxContext at 0x802047F0, bgPrimRed/Green/Blue at +0xA4. */
         MEM_BU(0, guest_at(0x80204894)) = static_cast<uint8_t>(tint.r);
@@ -316,20 +333,14 @@ extern "C" void remaster_note_boss_bar(uint8_t* rdram, recomp_context* ctx) {
     }
     int hp = MEM_H(0x6E, actor);
     if (remaster::addons::custodian_buff_due(actor, hp)) {
-        int spot_x = 0;
-        int spot_y = 0;
-        int spot_z = 0;
-        int spot_hp = hp;
-        remaster::addons::custodian_spot(&spot_x, &spot_y, &spot_z, &spot_hp);
-        hp = spot_hp;
-        MEM_H(0x6E, actor) = static_cast<int16_t>(hp);
-        remaster::addons::note_custodian_buff(actor);
-    } else {
-        const int encounter_hp = remaster::addons::claim_actor(actor);
-        if (encounter_hp > 0) {
-            hp = encounter_hp;
+        int floor = remaster::addons::deep_gate_floor();
+        if (floor < 10 || (floor % 10) != 0) floor = 10;
+        const int buffed = remaster::addons::buff_existing_boss(hp, floor);
+        if (buffed != hp) {
+            hp = buffed;
             MEM_H(0x6E, actor) = static_cast<int16_t>(hp);
         }
+        remaster::addons::note_custodian_buff(actor);
     }
     int id = static_cast<int>((static_cast<uint32_t>(actor) >> 4) & 0x7fffu);
     if (id == 0) {
@@ -352,6 +363,9 @@ extern "C" void remaster_sunken_settle(uint8_t* rdram, recomp_context* ctx) {
 }
 
 extern "C" void remaster_scale_move(uint8_t* rdram, recomp_context* ctx) {
+    const int32_t mover = static_cast<int32_t>(ctx->r4);
+    const int32_t player = g_player_guest.load();
+    if (mover != player && static_cast<uint32_t>(mover) != remaster::addons::kPlayerGuest) return;
     const int area = MEM_BU(0, guest_at(0x801BC438));
     const int room = MEM_BU(0, guest_at(0x801BC439));
     const bool gear = addon_flag_set(rdram, remaster::addons::kNeighborCoolant) || remaster::addons::tool_hooks().coolant;
@@ -375,24 +389,19 @@ extern "C" void remaster_chest_reward(uint8_t* rdram, recomp_context* ctx) {
         chest_id = id;
         break;
     }
-    if (!guest_ram(chest)) return;
-    (void)chest_id;
-    /* Only a fighter already live in this room. A chest-only room pays normally. */
+    if (!guest_ram(chest) || chest_id < 0) return;
+    if (remaster::addons::chest_site(chest_id) == nullptr) return;
+    const int area = MEM_BU(0, guest_at(0x801BC438));
+    const int room = MEM_BU(0, guest_at(0x801BC439));
     const bool local = room_fighter_source(rdram) >= 0;
     if (remaster::addons::mimic_grants_reward(local)) return;
-    const int slot = duplicate_room_fighter(rdram);
-    if (slot < 0) return;
-    ctx->r5 = static_cast<gpr>(1);
-    ctx->r6 = static_cast<gpr>(0);
     const int x = MEM_W(remaster::addons::kActorPosX, chest);
     const int y = MEM_W(remaster::addons::kActorPosY, chest);
     const int z = MEM_W(remaster::addons::kActorPosZ, chest);
-    place_enemy(rdram, slot, x, y, z);
-    int spot_hp = 0;
-    remaster::addons::custodian_spot(nullptr, nullptr, nullptr, &spot_hp);
-    if (spot_hp <= 0) spot_hp = 100;
-    MEM_H(0x6E, enemy_guest(slot)) = static_cast<int16_t>(spot_hp);
-    remaster::addons::note_mimic_placed(slot);
+    if (!move_room_fighter(rdram, g_mimic_tag, area, room, x, y, z, 40)) return;
+    ctx->r5 = static_cast<gpr>(1);
+    ctx->r6 = static_cast<gpr>(0);
+    remaster::addons::note_mimic_placed(g_mimic_tag.slot);
 }
 
 extern "C" void remaster_patch_flags(uint8_t* rdram, recomp_context* ctx) {

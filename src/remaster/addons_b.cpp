@@ -2,9 +2,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <sstream>
 
 namespace remaster::addons {
@@ -76,6 +78,16 @@ struct State {
     double cast_time = 0;
     int cast_serial = 1;
     bool fish_done = false;
+    bool fish_paid = false;
+    bool rival_paid = false;
+    int room_serial = 0;
+    int tint_r = 0;
+    int tint_g = 0;
+    int tint_b = 0;
+    uint32_t mimic_header = 0;
+    bool mimic_raised = false;
+    uint32_t custodian_header = 0;
+    bool custodian_raised = false;
     int custodian_actor = 0;
     int custodian_floor = -1;
     bool mirror_on = false;
@@ -105,15 +117,6 @@ State g;
 
 int clamp_byte(int value) {
     return std::clamp(value, 0, 255);
-}
-
-void push_flag(std::vector<int>& out, int id) {
-    if (id < kFlagLo || id > kFlagHi) {
-        return;
-    }
-    if (std::find(out.begin(), out.end(), id) == out.end()) {
-        out.push_back(id);
-    }
 }
 
 const char* kMachines[] = {
@@ -220,11 +223,10 @@ void reset() { g = State{}; }
 void set_tool_hooks(ToolHooks hooks) { g.tools = hooks; }
 ToolHooks tool_hooks() { return g.tools; }
 void note_neighbor(const NeighborView& view) {
-    if (view.grapple) g.tools.grapple = true;
-    if (view.sonar) g.tools.sonar = true;
+    /* 0xC01 and 0xC02 are raised when junk is found, not when a tool is built.
+     * Sonar and grapple stay on B's own host state (set_tool_hooks). */
     if (view.coolant) g.tools.coolant = true;
     if (view.fusion) g.tools.fusion = true;
-    if (view.sonar_marks > g.sonar_marks) g.sonar_marks = view.sonar_marks;
     if (view.deep_gate) g.saw_deep = true;
 }
 NeighborView neighbor() {
@@ -238,10 +240,6 @@ NeighborView neighbor() {
     return view;
 }
 
-static void queue_spawn(int model_id, int count, const char* role) {
-    if (g.spawn_count >= 8 || count <= 0) return;
-    g.spawns[g.spawn_count++] = SpawnRequest{model_id, count, role};
-}
 void note_story_complete(bool done) { g.story = done; }
 bool story_complete() { return g.story; }
 void note_zenny(int amount) { g.zenny = std::max(0, amount); }
@@ -249,6 +247,9 @@ int zenny() { return g.zenny; }
 int settle_zenny(int game_zenny) {
     const int pending = g.zenny_pending;
     g.zenny_pending = 0;
+    /* 0x801BC406 is the confirmed zenny halfword (GameShark, a 100% continue
+     * read 10240). 0x801BC404 was not confirmed as the high half of the same
+     * word, so the total stays in that halfword. */
     const int settled = std::clamp(std::max(0, game_zenny) + pending, 0, 65535);
     g.zenny = settled;
     return settled;
@@ -397,6 +398,10 @@ bool fund_rebuild(int supplies) {
     g.reputation += 2;
     if (g.rebuild >= 5) unlock_paint_slot(3);
     return true;
+}
+bool request_rebuild() {
+    if (g.area != 0x12 || g.rebuild >= 5) return false;
+    return fund_rebuild(kStages[g.rebuild].supplies);
 }
 
 bool paint_slot_unlocked(int slot) {
@@ -924,26 +929,35 @@ bool collapse_banked() { return g.collapse_banked; }
 void on_world(int area_id, int entrance, int play_frames) {
     const bool changed = area_id != g.area;
     const bool room_changed = entrance != g.entrance;
+    if (changed || room_changed) {
+        g.room_serial++;
+        g.tagged = 0;
+        g.mimic_slot = -1;
+        g.mimic_header = 0;
+        g.mimic_raised = false;
+        g.custodian_actor = 0;
+        g.custodian_header = 0;
+        g.custodian_raised = false;
+        g.custodian_actor_set = false;
+        g.tint_r = g.tint_g = g.tint_b = 0;
+    }
     if (changed && g.area == 0x1A) {
         g.mirror_dirty = false;
         g.mirror_hold = 0;
     }
     note_area(area_id, entrance);
     g.custodian_here = area_id == 0x17 && entrance == 0;
-    if (!g.custodian_here) g.custodian_actor_set = false;
-    if (changed && area_id != 0x1A) g.tagged = 0;
     if (changed && g.rival_on) {
-        const RaceResult result = finish_race(g.rival_time, 45.0, 1000);
-        g.rival_won = result.won;
+        if (!g.rival_paid) {
+            const RaceResult result = finish_race(g.rival_time, 45.0, 1000);
+            g.rival_won = result.won;
+            if (result.won) g.rival_paid = true;
+        }
         g.rival_on = false;
-    } else if (changed && area_id == 0x1A && !g.rival_on) {
+    } else if (changed && area_id == 0x1A && !g.rival_on && !g.rival_paid) {
         g.rival_on = true;
         g.rival_time = 0;
         g.rival_area = area_id;
-        queue_spawn(0, 1, "rival");
-    }
-    if (changed && area_id == 0x12 && g.rebuild < 5) {
-        fund_rebuild(kStages[g.rebuild].supplies);
     }
     if (area_id == 0x1B) {
         if (g.tools.grapple) add_flutter_part(1);
@@ -952,7 +966,7 @@ void on_world(int area_id, int entrance, int play_frames) {
     }
     if (area_id == 0x1A && (changed || room_changed)) {
         g.mirror_dirty = true;
-        g.mirror_hold = 480;
+        g.mirror_hold = 1;
     }
     if (area_id == 0x1A && !g.mirror_on) {
         g.mirror_on = true;
@@ -962,13 +976,15 @@ void on_world(int area_id, int entrance, int play_frames) {
             g.elite_max = 24 + remix[0].count * 12;
         }
     }
+    /* 0x801BC3F6 is the confirmed low half. 0x801BC3F4 sits beside it but was
+     * not confirmed as the high half, and 36000 fits in 16 bits. */
     if (!g.titan_fought && play_frames >= 36000 && !sunken_room(area_id, entrance)) {
         g.titan_fought = true;
         g.titan_alive = true;
         g.titan_hp = 120;
-        queue_spawn(1, 1, "titan");
     }
 }
+int room_serial() { return g.room_serial; }
 
 int claim_actor(int victim_key) {
     if (victim_key == 0) return -1;
@@ -1001,70 +1017,56 @@ int sunken_allowed_drop(int dropped) {
 
 int sunken_hp_after(int before, int after) {
     if (!g.sunken || after >= before) return after;
+    if (after <= 0) return after;
     return before - sunken_allowed_drop(before - after);
 }
 
 int on_hurt(int victim_key, bool victim_is_player, int damage) {
+    (void)victim_key;
     if (damage <= 0) return damage;
-    if (victim_is_player) {
-        return sunken_allowed_drop(damage);
-    }
-    if (g.spar_index >= 0) {
-        strike_sparring(damage);
-        return 0;
-    }
-    if (claim_actor(victim_key) < 0) return damage;
-    if (g.role == 1) {
-        g.titan_hp = std::max(0, g.titan_hp - damage);
-        if (g.titan_hp == 0) {
-            g.titan_alive = false;
-            g.tagged = 0;
-            defeat_titan();
-            return 32767;
-        }
-        return 0;
-    }
-    const EliteKind kind = g.elite_kind == 1 ? EliteKind::Split : g.elite_kind == 2 ? EliteKind::Burrow : EliteKind::Shield;
-    const bool surfaced = kind != EliteKind::Burrow || !g.elite_front;
-    const EliteHit hit = strike_elite(kind, g.elite_hp, damage, g.elite_front, surfaced);
-    if (!hit.damaged) {
-        g.elite_front = false;
-        return 0;
-    }
-    g.elite_hp = hit.hp;
-    if (hit.spawned > 0) {
-        g.elite_hp = std::max(1, hit.hp / 2);
-    }
-    if (g.elite_hp == 0) {
-        g.elite_done = true;
-        g.tagged = 0;
-        return 32767;
-    }
-    return 0;
+    /* func_8006E838 runs from the player update, so this is player damage.
+     * Elite, titan, and sparring are not applied here. */
+    if (!victim_is_player) return damage;
+    return sunken_allowed_drop(damage);
 }
 
-RgbTint scene_tint() {
+RgbTint scene_tint(bool gameplay) {
+    int goal_r = 0;
+    int goal_g = 0;
+    int goal_b = 0;
+    const bool elite = g.elite_hp > 0 && !g.elite_done;
+    if (gameplay && g.sunken) {
+        goal_r = 40;
+        goal_g = 90;
+        goal_b = 150;
+    } else if (gameplay && elite) {
+        goal_r = 170;
+        goal_g = 50;
+        goal_b = 40;
+    } else if (gameplay && g.rebuild > 0) {
+        goal_r = 150;
+        goal_g = 110;
+        goal_b = 60;
+    }
+    auto decay = [](int cur, int goal) {
+        if (cur < goal) return std::min(goal, cur + 24);
+        if (cur > goal) return std::max(goal, cur - 24);
+        return cur;
+    };
+    if (goal_r != 0 || goal_g != 0 || goal_b != 0) {
+        g.tint_r = goal_r;
+        g.tint_g = goal_g;
+        g.tint_b = goal_b;
+    } else {
+        g.tint_r = decay(g.tint_r, 0);
+        g.tint_g = decay(g.tint_g, 0);
+        g.tint_b = decay(g.tint_b, 0);
+    }
     RgbTint tint;
-    if (g.sunken) {
-        tint.active = true;
-        tint.r = 40;
-        tint.g = 90;
-        tint.b = 150;
-        return tint;
-    }
-    if (g.elite_hp > 0 || g.titan_alive) {
-        tint.active = true;
-        tint.r = 170;
-        tint.g = 50;
-        tint.b = 40;
-        return tint;
-    }
-    if (g.rebuild > 0) {
-        tint.active = true;
-        tint.r = 150;
-        tint.g = 110;
-        tint.b = 60;
-    }
+    tint.r = g.tint_r;
+    tint.g = g.tint_g;
+    tint.b = g.tint_b;
+    tint.active = g.tint_r != 0 || g.tint_g != 0 || g.tint_b != 0;
     return tint;
 }
 
@@ -1197,39 +1199,133 @@ Catch reel_fish(int cast_id, double seconds) {
         caught.name = "an empty can";
         caught.zenny = 10;
     }
-    grant_zenny(caught.zenny);
+    if (caught.zenny > 0) {
+        if (g.fish_paid) {
+            caught.zenny = 0;
+        } else {
+            g.fish_paid = true;
+            grant_zenny(caught.zenny);
+        }
+    }
     return caught;
 }
 
-std::vector<int> flag_writes() {
-    std::vector<int> out;
-    if (g.sunken) push_flag(out, SunkenEntered);
-    if (g.water_gear) push_flag(out, WaterGear);
-    if (g.collapse_banked) push_flag(out, CollapseBanked);
-    if (g.story) push_flag(out, SparringUnlocked);
+namespace {
+std::mutex g_save_mu;
+int g_flag_ids[96];
+int g_flag_count = 0;
+uint64_t g_flag_sig = 0;
+std::string g_saved_text;
+
+void fill_flags(int* ids, int& count) {
+    count = 0;
+    auto push = [&](int id) {
+        if (count < 96) ids[count++] = id;
+    };
+    if (g.sunken) push(SunkenEntered);
+    if (g.water_gear) push(WaterGear);
+    if (g.collapse_banked) push(CollapseBanked);
+    if (g.story) push(SparringUnlocked);
     for (int i = 0; i < 5; i++) {
-        if (g.spar_prize[i]) push_flag(out, SparringClear0 + i);
+        if (g.spar_prize[i]) push(SparringClear0 + i);
     }
     for (int i = 0; i < 6; i++) {
-        if (g.contract_done[i]) push_flag(out, GuildTurnIn + i);
+        if (g.contract_done[i]) push(GuildTurnIn + i);
     }
     for (int i = 0; i < 24; i++) {
-        if (g.servbot[i]) push_flag(out, Servbot0 + i);
+        if (g.servbot[i]) push(Servbot0 + i);
     }
-    for (int i = 0; i < g.rebuild; i++) push_flag(out, RebuildStage0 + i);
-    if (g.lab) push_flag(out, FlutterLab);
-    if (g.trophy) push_flag(out, FlutterTrophy);
-    if (journals_complete()) push_flag(out, JournalsComplete);
-    if (g.disc_played) push_flag(out, DiscPlayed);
-    if (g.fish_done) push_flag(out, FishingCast);
-    if (g.mimic_defeated) push_flag(out, MimicDefeated);
-    if (g.paint_open[1] || g.paint_open[2] || g.paint_open[3]) push_flag(out, PaintUnlocked);
-    if (g.mirror_on) push_flag(out, EliteEnabled);
-    if (g.elite_done) push_flag(out, MirrorCleared0);
-    if (g.custodian_done) push_flag(out, CustodianSeen);
-    if (g.titan_fought && !g.titan_alive) push_flag(out, TitanDown);
-    if (g.rival_won) push_flag(out, RivalWon);
-    return out;
+    for (int i = 0; i < g.rebuild; i++) push(RebuildStage0 + i);
+    if (g.lab) push(FlutterLab);
+    if (g.trophy) push(FlutterTrophy);
+    if (journals_complete()) push(JournalsComplete);
+    if (g.disc_played) push(DiscPlayed);
+    if (g.fish_done) push(FishingCast);
+    if (g.mimic_defeated) push(MimicDefeated);
+    if (g.paint_open[1] || g.paint_open[2] || g.paint_open[3]) push(PaintUnlocked);
+    if (g.mirror_on) push(EliteEnabled);
+    if (g.elite_done) push(MirrorCleared0);
+    if (g.custodian_done) push(CustodianSeen);
+    if (g.titan_fought && !g.titan_alive) push(TitanDown);
+    if (g.rival_won) push(RivalWon);
+}
+
+uint64_t flag_signature() {
+    uint64_t h = 1469598103934665603ull;
+    auto mix = [&](uint64_t v) {
+        h ^= v;
+        h *= 1099511628211ull;
+    };
+    mix(g.sunken);
+    mix(g.water_gear);
+    mix(g.collapse_banked);
+    mix(g.story);
+    mix(g.lab);
+    mix(g.trophy);
+    mix(g.rebuild);
+    mix(g.disc_played);
+    mix(g.fish_done);
+    mix(g.mimic_defeated);
+    mix(g.mirror_on);
+    mix(g.elite_done);
+    mix(g.custodian_done);
+    mix(g.titan_fought);
+    mix(g.titan_alive);
+    mix(g.rival_won);
+    for (bool bit : g.spar_prize) mix(bit);
+    for (bool bit : g.contract_done) mix(bit);
+    for (bool bit : g.servbot) mix(bit);
+    for (bool bit : g.paint_open) mix(bit);
+    return h;
+}
+} // namespace
+
+FlagSpan current_flags() {
+    std::lock_guard<std::mutex> lock(g_save_mu);
+    const uint64_t sig = flag_signature();
+    if (sig != g_flag_sig) {
+        fill_flags(g_flag_ids, g_flag_count);
+        g_flag_sig = sig;
+    }
+    return FlagSpan{g_flag_ids, g_flag_count, g_flag_sig};
+}
+
+std::vector<int> flag_writes() {
+    const FlagSpan span = current_flags();
+    return std::vector<int>(span.ids, span.ids + span.count);
+}
+
+void adopt_saved_flag(int id, bool on) {
+    if (!on) return;
+    if (id == SunkenEntered) g.sunken = true;
+    else if (id == WaterGear) g.water_gear = true;
+    else if (id == CollapseBanked) g.collapse_banked = true;
+    else if (id == SparringUnlocked) g.story = true;
+    else if (id >= SparringClear0 && id < SparringClear0 + 5) g.spar_prize[id - SparringClear0] = true;
+    else if (id >= GuildTurnIn && id < GuildTurnIn + 6) g.contract_done[id - GuildTurnIn] = true;
+    else if (id >= Servbot0 && id < Servbot0 + 24) g.servbot[id - Servbot0] = true;
+    else if (id >= RebuildStage0 && id < RebuildStage0 + 5 && g.rebuild < (id - RebuildStage0 + 1)) g.rebuild = id - RebuildStage0 + 1;
+    else if (id == FlutterLab) g.lab = true;
+    else if (id == FlutterTrophy) g.trophy = true;
+    else if (id == JournalsComplete) {
+        for (bool& page : g.journal) page = true;
+    } else if (id == DiscPlayed) g.disc_played = true;
+    else if (id == FishingCast) {
+        g.fish_done = true;
+        g.fish_paid = true;
+    } else if (id == MimicDefeated) g.mimic_defeated = true;
+    else if (id == PaintUnlocked) {
+        g.paint_open[1] = g.paint_open[2] = g.paint_open[3] = true;
+    } else if (id == EliteEnabled) g.mirror_on = true;
+    else if (id == MirrorCleared0) g.elite_done = true;
+    else if (id == CustodianSeen) g.custodian_done = true;
+    else if (id == TitanDown) {
+        g.titan_fought = true;
+        g.titan_alive = false;
+    } else if (id == RivalWon) {
+        g.rival_won = true;
+        g.rival_paid = true;
+    }
 }
 
 std::string serialize() {
@@ -1252,6 +1348,27 @@ std::string serialize() {
     out << "titan_alive=" << (g.titan_alive ? 1 : 0) << "\n";
     out << "custodian_done=" << (g.custodian_done ? 1 : 0) << "\n";
     out << "rival_won=" << (g.rival_won ? 1 : 0) << "\n";
+    out << "rival_paid=" << (g.rival_paid ? 1 : 0) << "\n";
+    out << "fish_paid=" << (g.fish_paid ? 1 : 0) << "\n";
+    out << "contracts=";
+    for (bool done : g.contract_done) out << (done ? '1' : '0');
+    out << "\n";
+    out << "photos=";
+    for (bool shot : g.photo) out << (shot ? '1' : '0');
+    out << "\n";
+    out << "journals=";
+    for (bool page : g.journal) out << (page ? '1' : '0');
+    out << "\n";
+    out << "discs=";
+    for (bool disc : g.disc_found) out << (disc ? '1' : '0');
+    out << "\n";
+    out << "paint=";
+    for (const Rgb& color : g.paint) out << color.r << ',' << color.g << ',' << color.b << ';';
+    out << "\n";
+    out << "flutter=";
+    for (int i = 0; i < g.flutter_count; i++) out << g.flutter_parts[i] << ',';
+    out << "\n";
+    out << "mimic_defeated=" << (g.mimic_defeated ? 1 : 0) << "\n";
     return out.str();
 }
 
@@ -1292,6 +1409,26 @@ bool deserialize(const std::string& text) {
             if (g.titan_alive) g.titan_hp = 120;
         } else if (key == "custodian_done") g.custodian_done = value == "1";
         else if (key == "rival_won") g.rival_won = value == "1";
+        else if (key == "rival_paid") g.rival_paid = value == "1";
+        else if (key == "fish_paid") g.fish_paid = value == "1";
+        else if (key == "contracts") {
+            for (size_t i = 0; i < value.size() && i < 6; i++) g.contract_done[i] = value[i] == '1';
+        } else if (key == "photos") {
+            for (size_t i = 0; i < value.size() && i < 6; i++) g.photo[i] = value[i] == '1';
+        } else if (key == "journals") {
+            for (size_t i = 0; i < value.size() && i < 8; i++) g.journal[i] = value[i] == '1';
+        } else if (key == "discs") {
+            for (size_t i = 0; i < value.size() && i < 6; i++) g.disc_found[i] = value[i] == '1';
+        } else if (key == "flutter") {
+            g.flutter_count = 0;
+            int part = 0;
+            for (char ch : value) {
+                if (ch == ',') {
+                    if (g.flutter_count < 4 && part > 0) g.flutter_parts[g.flutter_count++] = part;
+                    part = 0;
+                } else if (ch >= '0' && ch <= '9') part = part * 10 + (ch - '0');
+            }
+        } else if (key == "mimic_defeated") g.mimic_defeated = value == "1";
     }
     g.trophy = g.lab;
     return true;
@@ -1299,12 +1436,23 @@ bool deserialize(const std::string& text) {
 
 bool save_to_folder(const std::string& folder) {
     if (folder.empty()) return false;
+    std::lock_guard<std::mutex> lock(g_save_mu);
+    const std::string text = serialize();
+    if (text == g_saved_text) return true;
     std::error_code ec;
     std::filesystem::create_directories(folder, ec);
-    std::ofstream out(std::filesystem::path(folder) / "remaster-addons-b.txt");
-    if (!out) return false;
-    out << serialize();
-    return out.good();
+    const std::filesystem::path dest = std::filesystem::path(folder) / "remaster-addons-b.txt";
+    const std::filesystem::path temp = std::filesystem::path(folder) / "remaster-addons-b.txt.tmp";
+    {
+        std::ofstream out(temp);
+        if (!out) return false;
+        out << text;
+        if (!out.good()) return false;
+    }
+    std::filesystem::rename(temp, dest, ec);
+    if (ec) return false;
+    g_saved_text = text;
+    return true;
 }
 
 bool load_from_folder(const std::string& folder) {
@@ -1325,28 +1473,28 @@ void bind_save_folder(const std::string& folder) {
 std::vector<ItemReport> reports() {
     return {
         {24, ItemStatus::Done, "Sunken sub-gate", "Area 0x1D rooms 0-2 slow movement and soften player hits. The hazard is an unlisted underwater enemy, so nothing is spawned there."},
-        {25, ItemStatus::Done, "Collapse digs", "Timer, bank, and failure. Uses the current ruin."},
-        {26, ItemStatus::Done, "Mirror ruins", "Live enemies in area 0x1A move to rooms 2, 3, 4 and 6."},
-        {27, ItemStatus::Done, "Elite variants", "The actor you hit in the gate is shielded, then damaged. Tint is bgPrim."},
-        {28, ItemStatus::Done, "Mimic chest", "Flag 0x441 in area 0x00 room 2 skips the reward. Flag 0x440 in that room stays loot."},
-        {29, ItemStatus::Done, "Bonne sparring", "Five rematches, part prizes, no story flags."},
-        {30, ItemStatus::Done, "The Custodian", "Every tenth deep_gate_floor() buffs the boss in area 0x17 room 0. Rooms 2 and 3 are not used."},
-        {31, ItemStatus::Done, "Roaming titan", "After the play-time halfword, the next actor you hit in area 0x1A is the titan."},
-        {32, ItemStatus::Done, "Rival digger", "Leaving area 0x1A pays zenny back into 0x801BC406."},
-        {33, ItemStatus::Done, "Digger's Guild board", "Six repeatable contracts and payouts."},
-        {34, ItemStatus::Done, "Lost Servbots", "Twenty-four hints and tier rewards."},
-        {35, ItemStatus::Done, "Old City rebuild", "Entering area 0x12 spends the next stage cost and warms bgPrim."},
-        {36, ItemStatus::Done, "News photo jobs", "Area-matched shots while photo mode is on."},
-        {37, ItemStatus::Done, "Flutter refit", "Docking at 0x1B with grapple, sonar, and fusion opens the lab."},
-        {38, ItemStatus::Done, "Parts appraiser", "Fee by rarity, original junk names."},
-        {39, ItemStatus::Done, "Courier job", "Skate deliveries with a time bonus."},
-        {40, ItemStatus::Done, "Refractor exchange", "Daily price, twenty-shard cap."},
-        {41, ItemStatus::Done, "Lake fishing", "C-down casts at area 0x0B room 3, the grass-bank shallows. 0x1D is not the lake."},
-        {42, ItemStatus::Done, "Weapon range", "Best score per weapon, no zenny spent."},
-        {43, ItemStatus::Done, "Digger journals", "Eight original pages. A full set opens the vault flag."},
-        {44, ItemStatus::Done, "Music discs", "Track index only. Audio is the player's own disc at runtime."},
-        {45, ItemStatus::Done, "Armor paint shop", "Four slots, colors made in game. Legs unlock with the city."},
-        {46, ItemStatus::Done, "Karma epilogues", "Original text from reputation and rebuild stage."}
+        {25, ItemStatus::Partial, "Collapse digs", "Timer and bank exist. No ruin trigger calls them."},
+        {26, ItemStatus::Done, "Mirror ruins", "Live class 0x03 enemies in area 0x1A move once to rooms 2, 3, 4 and 6."},
+        {27, ItemStatus::Partial, "Elite variants", "Strike logic is host-side. The player hurt hook does not see enemy victims."},
+        {28, ItemStatus::Partial, "Mimic chest", "Census chest 0x44B in area 0x13 room 5 moves a fighter already in that room. 0x440 stays loot. A room with no fighter pays normally."},
+        {29, ItemStatus::Partial, "Bonne sparring", "Five rematches. No in-game trigger starts one."},
+        {30, ItemStatus::Partial, "The Custodian", "A boss bar in area 0x17 room 0 is buffed once. That room has no confirmed boss, so the add waits."},
+        {31, ItemStatus::Partial, "Roaming titan", "The play-time half marks the titan. Nothing in the world spawns it."},
+        {32, ItemStatus::Done, "Rival digger", "Leaving area 0x1A pays 1000 zenny once."},
+        {33, ItemStatus::Partial, "Digger's Guild board", "Six contracts. No board in the world opens them."},
+        {34, ItemStatus::Partial, "Lost Servbots", "Twenty-four hints. No world trigger finds one."},
+        {35, ItemStatus::Partial, "Old City rebuild", "request_rebuild spends one capped stage. Walking into 0x12 does not."},
+        {36, ItemStatus::Partial, "News photo jobs", "Area check exists. Photo mode is not wired to a shot."},
+        {37, ItemStatus::Partial, "Flutter refit", "Docking at 0x1B opens the lab only after B's own tool state is set."},
+        {38, ItemStatus::Partial, "Parts appraiser", "Fee table only. No shop trigger."},
+        {39, ItemStatus::Partial, "Courier job", "Pay helper only. No delivery trigger."},
+        {40, ItemStatus::Partial, "Refractor exchange", "Price helper only. No counter trigger."},
+        {41, ItemStatus::Done, "Lake fishing", "C-down casts at area 0x0B room 3. The first catch pays once."},
+        {42, ItemStatus::Partial, "Weapon range", "Best-score table. No range trigger."},
+        {43, ItemStatus::Partial, "Digger journals", "Eight pages. No page trigger."},
+        {44, ItemStatus::Partial, "Music discs", "Track index only. No disc trigger."},
+        {45, ItemStatus::Partial, "Armor paint shop", "Four slots. No shop trigger."},
+        {46, ItemStatus::Partial, "Karma epilogues", "Text from reputation. No ending trigger."}
     };
 }
 

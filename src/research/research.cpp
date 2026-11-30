@@ -482,23 +482,25 @@ bool wants_autostart() {
     return std::getenv("MM64R_AUTOSTART") != nullptr || g_script.autostart();
 }
 
+namespace addons_b {
 std::atomic<int> g_quit_requested{0};
 
-extern "C" void mm64r_on_quit_signal(int) {
+extern "C" void mm64r_addons_b_on_quit_signal(int) {
     g_quit_requested.store(1);
 }
 
 void install_quit_signals() {
-    std::signal(SIGTERM, mm64r_on_quit_signal);
-    std::signal(SIGINT, mm64r_on_quit_signal);
+    std::signal(SIGTERM, mm64r_addons_b_on_quit_signal);
+    std::signal(SIGINT, mm64r_addons_b_on_quit_signal);
 }
 
 bool quit_requested() {
     return g_quit_requested.load() != 0;
 }
+} // namespace addons_b
 
 void on_vi() {
-    if (quit_requested()) {
+    if (addons_b::quit_requested()) {
         ultramodern::quit();
         return;
     }

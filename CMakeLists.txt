@@ -93,7 +93,10 @@ endif()
 # Generate before the only glob. A second CONFIGURE_DEPENDS glob in the same
 # configure, after N64Recomp has filled the directory, trips the glob cache.
 set(RECOMP_GEN_STAMP "${CMAKE_SOURCE_DIR}/RecompiledFuncs/.n64recomp-stamp")
-if (EXISTS "${N64RECOMP_EXE}" AND NOT EXISTS "${RECOMP_GEN_STAMP}")
+set(RECOMP_ROM "${CMAKE_SOURCE_DIR}/MegaMan64.us.rev1.z64")
+if (NOT EXISTS "${N64RECOMP_EXE}" OR NOT EXISTS "${RECOMP_ROM}")
+    message(STATUS "Skipping N64Recomp during configure (tool or ROM missing)")
+elseif (NOT EXISTS "${RECOMP_GEN_STAMP}")
     file(MAKE_DIRECTORY "${CMAKE_SOURCE_DIR}/RecompiledFuncs")
     execute_process(
         COMMAND "${N64RECOMP_EXE}" "${CMAKE_SOURCE_DIR}/us.rev1.toml"
@@ -234,7 +237,7 @@ set (SOURCES
         ${CMAKE_SOURCE_DIR}/src/remaster/xa.cpp
         ${CMAKE_SOURCE_DIR}/src/remaster/audio.cpp
         ${CMAKE_SOURCE_DIR}/src/remaster/ideas.cpp
-        ${CMAKE_SOURCE_DIR}/src/remaster/addons.cpp
+        ${CMAKE_SOURCE_DIR}/src/remaster/addons_b.cpp
         ${CMAKE_SOURCE_DIR}/src/remaster/upscale.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/ui_remaster.cpp
 
@@ -503,3 +506,10 @@ if (MM64R_RESEARCH)
 endif()
 
 set_property(TARGET MegaMan64Recompiled PROPERTY VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+# Standalone logic tests. Not the game executable, so main() does not collide.
+add_executable(addons_b_tests
+    ${CMAKE_SOURCE_DIR}/src/remaster/addons_b.cpp
+    ${CMAKE_SOURCE_DIR}/src/remaster/tests/addons_b_tests.cpp)
+target_include_directories(addons_b_tests PRIVATE ${CMAKE_SOURCE_DIR}/include)
+target_compile_features(addons_b_tests PRIVATE cxx_std_20)

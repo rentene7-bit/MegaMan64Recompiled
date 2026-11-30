@@ -834,7 +834,7 @@ int main(int argc, char** argv) {
     };
 
 #ifdef MM64R_RESEARCH
-    mm64r::install_quit_signals();
+    mm64r::addons_b::install_quit_signals();
 #endif
     recomp::start(cfg);
 

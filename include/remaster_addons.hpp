@@ -143,6 +143,7 @@ const char* rebuild_stage_name(int stage);
 int rebuild_cost(int stage);
 const char* rebuild_shop(int stage);
 bool fund_rebuild(int supplies);
+bool request_rebuild();
 
 bool paint_slot_unlocked(int slot);
 void unlock_paint_slot(int slot);
@@ -191,7 +192,15 @@ struct RgbTint {
     int g = 0;
     int b = 0;
 };
-RgbTint scene_tint();
+RgbTint scene_tint(bool gameplay = true);
+int room_serial();
+void adopt_saved_flag(int id, bool on);
+struct FlagSpan {
+    const int* ids = nullptr;
+    int count = 0;
+    uint64_t signature = 0;
+};
+FlagSpan current_flags();
 
 struct SpawnRequest {
     int model_id = 0;
@@ -225,8 +234,10 @@ constexpr uint32_t kPlayerPressedGuest = 0x80204ACEu;
 constexpr uint32_t kPlayerReleasedGuest = 0x80204AD0u;
 constexpr int kPlayerButtonOffset = 0x11E;
 
-constexpr int kVanillaRightChest = 0x40; /* flag 0x440, same room, stays loot */
-constexpr int kDesignatedMimicChest = 0x41; /* flag 0x441, area 0x00 room 2 */
+constexpr int kVanillaRightChest = 0x40; /* flag 0x440 stays loot */
+/* Census chest 0x44B, area 0x13 room 5, a room that already spawns fighters.
+ * 0x441 is area 0x00 room 2 and only has chests. */
+constexpr int kDesignatedMimicChest = 0x4B;
 void designate_mimic_chest(int id);
 int designated_mimic_chest();
 struct ChestResult {
@@ -252,6 +263,9 @@ constexpr int kEnemySlots = 18;
 /* Sign-extended lui 0x801E + addiu 0x8EB4. The unsigned sum 0x801E8EB4
  * is not a symbol and read 0 in play. D_801D8EB4 is the 4-byte word. */
 constexpr uint32_t kEnemyLiveMask = 0x801D8EB4u;
+constexpr int kActorIntX = 0x14;
+constexpr int kActorIntY = 0x16;
+constexpr int kActorIntZ = 0x18;
 constexpr int kActorPosX = 0x1C;
 constexpr int kActorPosY = 0x20;
 constexpr int kActorPosZ = 0x24;
