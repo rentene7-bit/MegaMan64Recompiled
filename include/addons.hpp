@@ -5,8 +5,9 @@
 #include <string>
 
 /* Add-ons 1-23. New story bits use flag ids 0xC00 and up so they sit past the
- * weapon words at 0x80205640. Vanilla chest 0x440 / 0x441 and door bits
- * 0x7B1 / 0x7B2 / 0x617 are only read. */
+ * weapon words at 0x80205640. 0xC01 and 0xC02 mean junk was found for the
+ * Grapple and Sonar, not that those tools are built. Vanilla chest 0x440 /
+ * 0x441 and door bits 0x7B1 / 0x7B2 / 0x617 are only read. */
 
 namespace remaster {
 

@@ -34,18 +34,18 @@ constexpr Def kDefs[] = {
     {AddonId::Patch, "Patch Arm", 5000, 16000, 5},
     {AddonId::Charge, "Charge Capacitor", 0, 0, 1},
     {AddonId::Pierce, "Piercing Core", 0, 0, 1},
-    {AddonId::Bounce, "Bounce Lens", 0, 0, 1},
-    {AddonId::Overclock, "Overclock Chip", 0, 0, 1},
+    {AddonId::Bounce, "Bounce Lens", 3500, 0, 1},
+    {AddonId::Overclock, "Overclock Chip", 9000, 0, 1},
     {AddonId::Fusion, "Part fusion", 20000, 0, 1},
-    {AddonId::Resonance, "Resonance pairs", 0, 0, 1},
-    {AddonId::Mastery, "Weapon mastery", 0, 0, 3},
+    {AddonId::Resonance, "Resonance pairs", 7000, 0, 1},
+    {AddonId::Mastery, "Weapon mastery", 10000, 0, 3},
     {AddonId::Lantern, "Digger's Lantern", 800, 0, 1},
     {AddonId::Dash, "Dash Thrusters", 4000, 0, 1},
     {AddonId::WallKick, "Wall-Kick Soles", 6000, 0, 1},
     {AddonId::Magnet, "Zenny Magnet Belt", 12000, 0, 1},
     {AddonId::Analyzer, "Analyzer Visor", 2500, 0, 1},
     {AddonId::Relay, "Pocket Relay", 3000, 0, 1},
-    {AddonId::DeepGate, "The Deep Gate", 0, 0, 1},
+    {AddonId::DeepGate, "The Deep Gate", 15000, 0, 1},
     {AddonId::Vaults, "Sealed vaults", 0, 0, 1},
 };
 
@@ -168,6 +168,15 @@ void grant_opening_junk(const AddonView& world, AddonEdit& edit) {
     if (world.vanilla_right_chest && !g.junk[index_of(AddonId::Grapple)]) {
         g.junk[index_of(AddonId::Grapple)] = true;
         note_flag(edit, kAddonFlagOrigin + 1);
+    }
+    const AddonId found[] = {
+        AddonId::Coolant, AddonId::Disc, AddonId::Arc, AddonId::Sentry,
+        AddonId::Magnet, AddonId::Decoy, AddonId::Bounce, AddonId::Overclock,
+    };
+    for (AddonId id : found) {
+        if (!g.junk[index_of(id)]) {
+            g.junk[index_of(id)] = true;
+        }
     }
 }
 
@@ -623,11 +632,13 @@ void addon_load_blob(const std::string& blob) {
         }
         g.junk[i] = piece[0] == '1';
         g.built[i] = piece[1] == '1';
-        g.level[i] = std::max(0, std::atoi(piece.c_str() + 2));
+        g.level[i] = std::clamp(std::atoi(piece.c_str() + 2), 0, 6);
     }
     if (semi != std::string::npos) {
         int inside = 0;
         std::sscanf(blob.c_str() + semi + 1, "%d,%d,%d", &g.deep_floor, &g.deep_unbanked, &inside);
+        g.deep_floor = std::clamp(g.deep_floor, 0, 30);
+        g.deep_unbanked = std::clamp(g.deep_unbanked, 0, 9999);
         g.deep_inside = inside != 0;
     }
 }

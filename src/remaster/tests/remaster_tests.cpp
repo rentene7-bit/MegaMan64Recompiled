@@ -358,16 +358,16 @@ void test_presentation() {
 
     uint8_t matrix[64] = {};
     int16_t xx = 1;
-    std::memcpy(matrix, &xx, sizeof(xx));
+    std::memcpy(matrix + 2, &xx, sizeof(xx));
     expect(remaster::scale_projection_matrix(matrix, 256) == false, "identity scale does not edit the matrix");
-    expect(remaster::scale_projection_matrix(matrix, 128), "valid matrix can be widened");
+    expect(remaster::scale_projection_matrix(matrix, 128), "guest m00 can be widened");
     int16_t scaled = 0;
-    std::memcpy(&scaled, matrix, sizeof(scaled));
+    std::memcpy(&scaled, matrix + 2, sizeof(scaled));
     expect(scaled == 0, "integer part halved");
     int16_t xy = 5;
-    std::memcpy(matrix + 2, &xy, sizeof(xy));
-    std::memcpy(matrix, &xx, sizeof(xx));
-    expect(!remaster::scale_projection_matrix(matrix, 128), "non-perspective matrix is left alone");
+    std::memcpy(matrix, &xy, sizeof(xy));
+    std::memcpy(matrix + 2, &xx, sizeof(xx));
+    expect(!remaster::scale_projection_matrix(matrix, 128), "m01 does not count as m00");
 
     const remaster::WindowFit deck_window = remaster::fit_window_to_display(1600, 960, 1280, 800);
     expect(deck_window.clamped && deck_window.width <= 1248 && deck_window.height <= 736, "window fits a 1280x800 display");
@@ -391,12 +391,13 @@ void test_presentation() {
 void test_autosave(const std::filesystem::path& dir) {
     std::filesystem::create_directories(dir);
     {
-        std::ofstream save(dir / "game.sav", std::ios::binary);
+        std::filesystem::create_directories(dir / "saves");
+        std::ofstream save(dir / "saves" / "slot.bin", std::ios::binary);
         save << "SAVE";
     }
     remaster::set_app_folder(dir);
     remaster::tick_autosave();
-    expect(std::filesystem::exists(dir / "autosave" / "slot0" / "game.sav"), "autosave copies a save file");
+    expect(std::filesystem::exists(dir / "autosave" / "slot0" / "saves" / "slot.bin"), "autosave copies a runtime save");
 }
 
 } // namespace

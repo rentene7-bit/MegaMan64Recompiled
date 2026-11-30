@@ -20,7 +20,8 @@ bool hud_ready = false;
 bool hud_shown = false;
 bool title_ready = false;
 bool title_shown = false;
-std::chrono::steady_clock::time_point title_shown_at{};
+bool title_dismissed = false;
+bool title_queued = false;
 
 void hide_title() {
     if (!title_shown || title_context == recompui::ContextId::null()) {
@@ -61,17 +62,11 @@ void remaster_ui::show_title_overlay() {
 }
 
 void remaster_ui::on_game_buttons(uint16_t buttons) {
-    if (!title_shown) {
+    if (!title_shown || (buttons & (0x8000u | 0x1000u)) == 0) {
         return;
     }
-    const auto elapsed = std::chrono::steady_clock::now() - title_shown_at;
-    if (elapsed < std::chrono::seconds(3)) {
-        return;
-    }
-    /* A or Start leaves the title. The word stays up through the opening. */
-    if ((buttons & (0x8000u | 0x1000u)) != 0) {
-        hide_title();
-    }
+    title_dismissed = true;
+    zelda64::dispatch_on_ui_thread([] { hide_title(); });
 }
 
 void update_addon_hud(bool game_started) {
@@ -125,14 +120,17 @@ void update_addon_hud(bool game_started) {
 void remaster_ui::on_frame(bool game_started) {
     update_addon_hud(game_started);
     if (!game_started) {
-        hide_title();
+        title_dismissed = false;
+        if (title_shown) {
+            zelda64::dispatch_on_ui_thread([] { hide_title(); });
+        }
         return;
     }
-    if (!title_shown) {
-        return;
-    }
-    const auto elapsed = std::chrono::steady_clock::now() - title_shown_at;
-    if (elapsed > std::chrono::seconds(90)) {
-        hide_title();
+    if (!title_dismissed && !title_shown && !title_queued) {
+        title_queued = true;
+        zelda64::dispatch_on_ui_thread([] {
+            title_queued = false;
+            remaster_ui::show_title_overlay();
+        });
     }
 }

@@ -358,8 +358,13 @@ public:
             error = "Could not open the ISO.";
             return false;
         }
+        if (file_.size() >= 2352 && (file_.size() % 2352) == 0) {
+            raw2352_ = true;
+            count_ = static_cast<uint32_t>(file_.size() / 2352);
+            return true;
+        }
         if (file_.size() < 2048 || (file_.size() % 2048) != 0) {
-            error = "The ISO is not a 2048-byte sector image.";
+            error = "The ISO is not a 2048-byte or 2352-byte sector image.";
             return false;
         }
         count_ = static_cast<uint32_t>(file_.size() / 2048);
@@ -370,17 +375,30 @@ public:
         if (lba >= count_) {
             return false;
         }
-        return file_.read_at(static_cast<uint64_t>(lba) * 2048u, dst2048, 2048);
+        if (!raw2352_) {
+            return file_.read_at(static_cast<uint64_t>(lba) * 2048u, dst2048, 2048);
+        }
+        uint8_t raw[2352];
+        if (!file_.read_at(static_cast<uint64_t>(lba) * 2352u, raw, 2352)) {
+            return false;
+        }
+        return extract_user2048(raw, 2352, dst2048);
     }
 
-    bool read_raw(uint32_t, uint8_t*) override { return false; }
+    bool read_raw(uint32_t lba, uint8_t* dst2352) override {
+        if (!raw2352_ || lba >= count_) {
+            return false;
+        }
+        return file_.read_at(static_cast<uint64_t>(lba) * 2352u, dst2352, 2352);
+    }
     bool read_cdda(int, uint32_t, uint8_t*) override { return false; }
     uint32_t logical_count() const override { return count_; }
-    bool has_raw() const override { return false; }
+    bool has_raw() const override { return raw2352_; }
 
 private:
     BinaryFile file_;
     uint32_t count_ = 0;
+    bool raw2352_ = false;
 };
 
 class ChdImage final : public Image {
@@ -806,10 +824,13 @@ void index_xa(Image& image, const std::vector<DirectoryRecord>& files, std::vect
             continue;
         }
         const uint32_t sectors = (file.length + 2047u) / 2048u;
-        const uint32_t probe = std::min<uint32_t>(sectors, 8);
+        const uint32_t probe = std::min<uint32_t>(sectors, 64);
         for (uint32_t i = 0; i < probe; i++) {
             uint8_t raw[2352];
             if (!image.read_raw(file.lba + i, raw)) {
+                break;
+            }
+            if ((raw[18] & 0x80) != 0) {
                 break;
             }
             if ((raw[18] & 0x04) == 0) {
@@ -1023,7 +1044,8 @@ void load_into(Session& state, const std::filesystem::path& path) {
     state.seq.clear();
     state.voice_map.clear();
     state.report = {};
-    state.report.path = path.string();
+    const auto path_bytes = path.u8string();
+    state.report.path = std::string(reinterpret_cast<const char*>(path_bytes.data()), path_bytes.size());
     if (path.empty()) {
         state.report.summary = summary_for(state.report);
         return;
@@ -1034,7 +1056,8 @@ void load_into(Session& state, const std::filesystem::path& path) {
         state.report.summary = summary_for(state.report);
         return;
     }
-    std::string ext = upper_copy(path.extension().string());
+    const auto ext_bytes = path.extension().u8string();
+    std::string ext = upper_copy(std::string(reinterpret_cast<const char*>(ext_bytes.data()), ext_bytes.size()));
     std::string error;
     if (ext == ".CUE") {
         auto image = std::make_unique<BinCueImage>();
@@ -1065,8 +1088,8 @@ void load_into(Session& state, const std::filesystem::path& path) {
         }
         state.image = std::move(image);
         fill_report_from_image(*state.image, path, ext == ".BIN" ? "BIN" : "ISO", state.report, state.xa, state.seq);
-        if (state.report.loaded && ext == ".BIN") {
-            state.report.error = "A bare BIN has no CUE, so track layout is guessed as 2048-byte sectors. Prefer a CUE sheet.";
+        if (state.report.loaded && ext == ".BIN" && !state.image->has_raw()) {
+            state.report.error = "A bare BIN has no CUE. 2352-byte images are detected from the file size; otherwise sectors are 2048 bytes. Prefer a CUE sheet.";
         }
     } else {
         state.report.error = "Use a .cue, .chd, .iso, or .bin disc image.";

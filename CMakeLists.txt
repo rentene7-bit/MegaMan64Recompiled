@@ -458,3 +458,18 @@ if (MM64R_RESEARCH)
 endif()
 
 set_property(TARGET MegaMan64Recompiled PROPERTY VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+add_executable(remaster_tests
+    ${CMAKE_SOURCE_DIR}/src/remaster/tests/remaster_tests.cpp
+    ${CMAKE_SOURCE_DIR}/src/remaster/tests/ideas_tests.cpp
+    ${CMAKE_SOURCE_DIR}/src/remaster/remaster.cpp
+    ${CMAKE_SOURCE_DIR}/src/remaster/ideas.cpp
+    ${CMAKE_SOURCE_DIR}/src/remaster/disc.cpp
+    ${CMAKE_SOURCE_DIR}/src/remaster/xa.cpp
+    ${CMAKE_SOURCE_DIR}/src/remaster/audio.cpp
+    ${CMAKE_SOURCE_DIR}/src/remaster/upscale.cpp
+    ${CMAKE_SOURCE_DIR}/src/remaster/addons.cpp
+    ${CMAKE_SOURCE_DIR}/src/remaster/tests/addons_tests.cpp
+)
+target_include_directories(remaster_tests PRIVATE ${CMAKE_SOURCE_DIR}/include ${CMAKE_SOURCE_DIR}/src/remaster)
+target_compile_features(remaster_tests PRIVATE cxx_std_20)

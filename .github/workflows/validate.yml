@@ -330,7 +330,7 @@ jobs:
           $clangCl = (Resolve-Path "portable-llvm\LLVM-19.1.3-Windows-X64\bin\clang-cl.exe").Path
           $mt = (Get-Command mt.exe).Source
 
-          # windows-latest ships MSVC 14.51, whose STL rejects Clang 19. Aaron's 14.44 accepts 19.1.3.
+          # windows-latest ships an MSVC STL that rejects Clang 19. The flag allows that pair.
           cmake -DCMAKE_BUILD_TYPE=${{ matrix.type }} -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER="$clangCl" -DCMAKE_C_COMPILER="$clangCl" -DCMAKE_MT="$mt" -DCMAKE_MAKE_PROGRAM=ninja -DPATCHES_C_COMPILER="..\portable-llvm\LLVM-19.1.3-Windows-X64\bin\clang" -DPATCHES_LD="..\portable-llvm\LLVM-19.1.3-Windows-X64\bin\ld.lld" -G Ninja -S . -B cmake-build -DCMAKE_CXX_FLAGS="-Xclang -fexceptions -Xclang -fcxx-exceptions /D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"
           cmake --build cmake-build --config ${{ matrix.type }} --target MegaMan64Recompiled -j $cpuCores
         env:

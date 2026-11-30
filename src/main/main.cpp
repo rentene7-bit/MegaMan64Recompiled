@@ -714,6 +714,7 @@ int main(int argc, char** argv) {
     REGISTER_FUNC(remaster_consume_cutscene_skip);
     REGISTER_FUNC(remaster_play_voice);
     REGISTER_FUNC(remaster_text_pointer);
+    REGISTER_FUNC(remaster_shrink_wait);
     REGISTER_FUNC(remaster_note_player);
     REGISTER_FUNC(remaster_note_player_ctx);
     REGISTER_FUNC(remaster_scale_damage);
@@ -731,7 +732,6 @@ int main(int argc, char** argv) {
     //REGISTER_FUNC(recomp_get_target_framerate);
     //REGISTER_FUNC(recomp_get_autosave_enabled);
     //REGISTER_FUNC(recomp_get_analog_cam_enabled);
-    //REGISTER_FUNC(recomp_get_camera_inputs);
     //REGISTER_FUNC(recomp_get_targeting_mode);
     //REGISTER_FUNC(recomp_get_bgm_volume);
     //REGISTER_FUNC(recomp_get_low_health_beeps_enabled);

@@ -245,9 +245,13 @@ bool save_general_config(const std::filesystem::path& path) {
     config_json["remaster_texture_budget"] = remaster::texture_budget_name(remaster::texture_budget());
     config_json["remaster_ps1_music"] = remaster::ps1_music_enabled();
     config_json["remaster_cutscene_skip"] = remaster::cutscene_skip_enabled();
-    config_json["ps1_disc_path"] = remaster::disc_path().string();
-    config_json["ps1_secondary_disc_path"] = remaster::secondary_disc_path().string();
-    config_json["ps1_bonus_disc_path"] = remaster::bonus_disc_path().string();
+    auto path_utf8 = [](const std::filesystem::path& path) {
+        const auto bytes = path.u8string();
+        return std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+    };
+    config_json["ps1_disc_path"] = path_utf8(remaster::disc_path());
+    config_json["ps1_secondary_disc_path"] = path_utf8(remaster::secondary_disc_path());
+    config_json["ps1_bonus_disc_path"] = path_utf8(remaster::bonus_disc_path());
     config_json["remaster_difficulty"] = remaster::difficulty_name(remaster::difficulty());
     config_json["remaster_new_game_plus"] = remaster::new_game_plus();
     config_json["remaster_game_speed"] = remaster::game_speed_percent();
@@ -282,9 +286,12 @@ void set_general_settings_from_json(const nlohmann::json& config_json) {
     remaster::set_texture_budget_name(from_or_default(config_json, "remaster_texture_budget", std::string("512 MB")));
     remaster::set_ps1_music_enabled(from_or_default(config_json, "remaster_ps1_music", false));
     remaster::set_cutscene_skip_enabled(from_or_default(config_json, "remaster_cutscene_skip", false));
-    remaster::set_disc_path(from_or_default(config_json, "ps1_disc_path", std::string()));
-    remaster::set_secondary_disc_path(from_or_default(config_json, "ps1_secondary_disc_path", std::string()));
-    remaster::set_bonus_disc_path(from_or_default(config_json, "ps1_bonus_disc_path", std::string()));
+    auto path_from_utf8 = [](const std::string& text) {
+        return std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(text.data()), text.size()));
+    };
+    remaster::set_disc_path(path_from_utf8(from_or_default(config_json, "ps1_disc_path", std::string())));
+    remaster::set_secondary_disc_path(path_from_utf8(from_or_default(config_json, "ps1_secondary_disc_path", std::string())));
+    remaster::set_bonus_disc_path(path_from_utf8(from_or_default(config_json, "ps1_bonus_disc_path", std::string())));
     remaster::set_difficulty_name(from_or_default(config_json, "remaster_difficulty", std::string("Normal")));
     remaster::set_new_game_plus(from_or_default(config_json, "remaster_new_game_plus", false));
     remaster::set_game_speed_percent(from_or_default(config_json, "remaster_game_speed", 100));

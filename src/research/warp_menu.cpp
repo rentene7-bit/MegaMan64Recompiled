@@ -126,7 +126,7 @@ void load_bookmarks() {
         }
         Bookmark mark;
         unsigned area = 0;
-        if (std::sscanf(line.c_str(), "%i,%d,%d,%d,%d,%d", &area, &mark.room, &mark.x, &mark.y, &mark.z, &mark.yaw) != 6) {
+        if (std::sscanf(line.c_str(), "%u,%d,%d,%d,%d,%d", &area, &mark.room, &mark.x, &mark.y, &mark.z, &mark.yaw) != 6) {
             continue;
         }
         mark.area = static_cast<int>(area);
