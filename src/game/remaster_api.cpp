@@ -286,7 +286,17 @@ void note_lock_on(uint8_t* rdram) {
         remaster::addon_set_lock_hp(-1);
         return;
     }
-    remaster::addon_set_lock_hp(MEM_H(0x6E, enemy_addr(slot)));
+    const int64_t actor = enemy_addr(slot);
+    const int hp = MEM_H(0x6E, actor);
+    const int header = MEM_BU(0, actor);
+    const uint32_t mask = static_cast<uint32_t>(MEM_W(0, guest_at(remaster::kEnemyLiveMask)));
+    const bool armed = (mask & (0x80000000u >> slot)) != 0;
+    /* HP 0, a non-03 class, or a clear mask bit is the same as no lock. */
+    if (hp <= 0 || header != 0x03 || !armed) {
+        remaster::addon_set_lock_hp(-1);
+        return;
+    }
+    remaster::addon_set_lock_hp(hp);
 }
 
 } // namespace
