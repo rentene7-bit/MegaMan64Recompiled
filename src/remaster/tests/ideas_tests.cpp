@@ -22,6 +22,7 @@ void expect(bool condition, const std::string& message) {
 int run_idea_tests() {
     expect(remaster::dialogue_glyph(0x30), "letter a is a dialogue glyph");
     expect(remaster::dialogue_glyph(0x4F), "space is a dialogue glyph");
+    expect(!remaster::dialogue_glyph(0x00), "a terminator is not a glyph");
     expect(!remaster::dialogue_glyph(0x84), "an opcode is not a glyph");
     const uint8_t upcoming[] = {0x30, 0x4F, 0x84};
     expect(remaster::dialogue_extra_advance(upcoming, 3) == 2, "extra advance stops before an opcode");
@@ -119,7 +120,7 @@ int run_idea_tests() {
     expect(std::string(remaster::equipped_weapon_name(4)) == "4", "index 4 stays unnamed");
     expect(std::string(remaster::equipped_weapon_name(7)) == "Unverified", "an untested index is not named");
     remaster::cycle_weapon(1);
-    expect(remaster::take_equipped_weapon_write() == 4, "the swap steps to the next verified index");
+    expect(remaster::take_equipped_weapon_write() == 0, "only always-owned weapons are equipped");
     remaster::note_equipped_weapon(5);
     remaster::cycle_weapon(1);
     expect(remaster::take_equipped_weapon_write() == 0, "the verified list wraps");

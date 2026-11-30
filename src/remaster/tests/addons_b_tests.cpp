@@ -187,6 +187,9 @@ int main() {
     set_tool_hooks(ToolHooks{true, false, false, false});
     expect(tool_hooks().sonar, "sonar is B's own tool state");
     set_tool_hooks({});
+    note_built_tools(true, true, false, true);
+    expect(tool_hooks().sonar && tool_hooks().grapple && tool_hooks().fusion, "A's built sonar, grapple, and fusion turn the stubs on");
+    set_tool_hooks({});
     bits = NeighborView{};
     bits.fusion = true;
     bits.deep_gate = true;
@@ -209,6 +212,26 @@ int main() {
     reset();
     expect(zenny() == 0, "reset clears zenny");
     expect(deserialize(saved), "save text loads");
+    reset();
+    record_range_score(2, 77);
+    unlock_paint_slot(1);
+    find_servbot(0);
+    find_servbot(1);
+    find_servbot(2);
+    find_servbot(3);
+    find_servbot(4);
+    find_servbot(5);
+    find_music_disc(0);
+    set_disc_player([](int) { return 6; }, [](int, int) { return true; });
+    expect(play_music_disc(0).ready, "a found disc can play");
+    expect(start_collapse(10, 1.0), "a dig can start");
+    expect(escape_collapse() && collapse_banked(), "escaping banks the dig");
+    const std::string extra = serialize();
+    expect(extra.find("range_best=") != std::string::npos && extra.find("paint_open=") != std::string::npos, "range and paint are saved");
+    expect(extra.find("servbot_paid=6") != std::string::npos && extra.find("disc_played=1") != std::string::npos && extra.find("collapse_banked=1") != std::string::npos, "paid, played, and banked are saved");
+    reset();
+    expect(deserialize(extra), "the extra fields load");
+    expect(best_range_score(2) == 77 && paint_slot_unlocked(1) && collapse_banked() && servbot_reward_zenny() == 500, "range, paint, the bank, and the servbot tier reload");
     expect(checklist().find("#29 partial") != std::string::npos, "sparring is marked partial");
     expect(checklist().find("#28 partial") != std::string::npos, "the mimic hook is marked partial");
     expect(checklist().find("#24 done") != std::string::npos, "sunken movement is marked done");
@@ -269,6 +292,8 @@ int main() {
 
     reset();
     expect(designated_mimic_chest() == 0x4B, "flag 0x44B is the mimic");
+    expect(!mimic_reward_is_key_item(), "chest 0x44B is not a key item");
+    expect(chest_site(0x4B) != nullptr && chest_site(0x4B)->area == 0x13 && chest_site(0x4B)->room == 5, "0x44B is declared for area 0x13 room 5");
     expect(!consider_chest(0x40).fight && !consider_chest(0x41).fight, "0x440 and 0x441 stay loot");
     expect(consider_chest(0x4B, 0x13, 5).skip_reward, "the mimic is area 0x13 room 5");
     expect(mimic_grants_reward(false), "a chest-only room still pays");
@@ -331,6 +356,11 @@ int main() {
     expect(custodian_room_count() == 1, "the custodian uses one room");
     on_world(0x17, 0, 0);
     expect(custodian_buff_due(4, 100), "room 0 of area 0x17 is the custodian");
+    note_custodian_buff(4, 1, 0x03214301u);
+    expect(!custodian_buff_due(4, 100, 1, 0x03214301u), "the same slot and header is not buffed again");
+    expect(custodian_buff_due(5, 80, 2, 0x03214302u), "a second bar actor can be buffed once");
+    note_custodian_buff(5, 2, 0x03214302u);
+    expect(!custodian_buff_due(6, 80, 3, 0x03214303u), "the buff cap stops a third actor");
     int stand_x = 0;
     int stand_y = 0;
     int stand_z = 0;

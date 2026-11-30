@@ -2,6 +2,7 @@
 #define REMASTER_ADDONS_HPP
 
 #include <cstdint>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -91,6 +92,7 @@ struct ItemReport {
 void reset();
 void set_tool_hooks(ToolHooks hooks);
 ToolHooks tool_hooks();
+void note_built_tools(bool sonar, bool grapple, bool coolant, bool fusion);
 void note_neighbor(const NeighborView& view);
 NeighborView neighbor();
 void note_story_complete(bool done);
@@ -235,6 +237,7 @@ constexpr uint32_t kPlayerReleasedGuest = 0x80204AD0u;
 constexpr int kPlayerButtonOffset = 0x11E;
 
 constexpr int kVanillaRightChest = 0x40; /* flag 0x440 stays loot */
+constexpr int kChestClass = 0x07;
 /* Census chest 0x44B, area 0x13 room 5, a room that already spawns fighters.
  * 0x441 is area 0x00 room 2 and only has chests. */
 constexpr int kDesignatedMimicChest = 0x4B;
@@ -245,6 +248,16 @@ struct ChestResult {
     bool fight = false;
 };
 /* area and room of -1 skip the census room check. */
+struct ChestSite {
+    int flag = 0;
+    int area = 0;
+    int room = 0;
+};
+const ChestSite* chest_site(int chest_id);
+/* 0x44B is a chest-opened flag in the same census as the loot chests.
+ * This tree has no item table for it, so it is not treated as a key item
+ * and the chest function is left to grant the original contents. */
+bool mimic_reward_is_key_item();
 ChestResult consider_chest(int chest_id, int area = -1, int room = -1);
 void arm_mimic_at(int x, int y, int z);
 /* No fighter is loaded in this room: pay the chest instead of dropping the reward. */
@@ -256,6 +269,7 @@ int mimic_pending_z();
 void note_mimic_placed(int slot);
 int mimic_slot();
 void note_mimic_alive(bool alive);
+void note_mimic_kill();
 
 constexpr uint32_t kEnemyPool = 0x801FFBE0u;
 constexpr uint32_t kEnemyStride = 0x3C8u;
@@ -303,8 +317,8 @@ struct BossRoom {
 int custodian_room_count();
 bool custodian_room(int area, int entrance, const BossRoom* rooms, int count);
 int buff_existing_boss(int hp, int floor);
-bool custodian_buff_due(int actor, int hp);
-void note_custodian_buff(int actor);
+bool custodian_buff_due(int actor, int hp, int slot = -1, uint32_t header = 0);
+void note_custodian_buff(int actor, int slot = -1, uint32_t header = 0);
 bool custodian_ready();
 void custodian_spot(int* x, int* y, int* z, int* hp);
 bool custodian_actor_placed();
@@ -399,6 +413,9 @@ bool deserialize(const std::string& text);
 bool save_to_folder(const std::string& folder);
 bool load_from_folder(const std::string& folder);
 void bind_save_folder(const std::string& folder);
+void bind_save_key(const std::string& key);
+bool take_flag_adopt();
+std::recursive_mutex& state_mutex();
 
 std::vector<ItemReport> reports();
 std::string checklist();

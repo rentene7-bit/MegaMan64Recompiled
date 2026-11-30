@@ -138,16 +138,6 @@
                         </div>
                     </div>
 
-                    <div class="config-option" data-event-mouseover="set_cur_config_index(13)">
-                        <label class="config-option__title">PS1 music</label>
-                        <div class="config-option__list">
-                            <input type="radio" class="nav-vert" name="remaster_ps1_music" data-checked="remaster_ps1_music" value="Off" id="remaster_music_off"/>
-                            <label class="config-option__tab-label" for="remaster_music_off">Off</label>
-                            <input type="radio" class="nav-vert" name="remaster_ps1_music" data-checked="remaster_ps1_music" value="On" id="remaster_music_on"/>
-                            <label class="config-option__tab-label" for="remaster_music_on">On</label>
-                        </div>
-                    </div>
-
                     <div class="config-option" data-event-mouseover="set_cur_config_index(14)">
                         <label class="config-option__title">Cutscene skip</label>
                         <div class="config-option__list">

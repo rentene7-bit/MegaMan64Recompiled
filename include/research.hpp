@@ -2,6 +2,7 @@
 #define MM64_RESEARCH_HPP
 
 #include <cstdint>
+#include <string>
 
 struct SDL_Window;
 
@@ -13,13 +14,12 @@ void on_vi();
 bool script_active();
 void apply_input(uint16_t* buttons, float* x, float* y);
 bool wants_autostart();
-
-/* Add-ons A owns mm64r::install_quit_signals. This branch keeps a private
- * pair so the two objects can link. */
-namespace addons_b {
+void log_line(const std::string& line);
 void install_quit_signals();
 bool quit_requested();
-}
+bool warp_blocks_save();
+const char* warp_banner();
+const char* warp_menu_line();
 
 } // namespace mm64r
 

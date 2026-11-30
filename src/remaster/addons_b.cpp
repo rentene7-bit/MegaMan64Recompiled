@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <mutex>
 #include <sstream>
 
@@ -90,6 +91,13 @@ struct State {
     bool custodian_raised = false;
     int custodian_actor = 0;
     int custodian_floor = -1;
+    struct SeenBuff {
+        int slot = -1;
+        int actor = 0;
+        uint32_t header = 0;
+    };
+    SeenBuff buffs[4] = {};
+    int buff_count = 0;
     bool mirror_on = false;
     int elite_hp = 0;
     int elite_max = 36;
@@ -222,6 +230,12 @@ void reset() { g = State{}; }
 
 void set_tool_hooks(ToolHooks hooks) { g.tools = hooks; }
 ToolHooks tool_hooks() { return g.tools; }
+void note_built_tools(bool sonar, bool grapple, bool coolant, bool fusion) {
+    if (sonar) g.tools.sonar = true;
+    if (grapple) g.tools.grapple = true;
+    if (coolant) g.tools.coolant = true;
+    if (fusion) g.tools.fusion = true;
+}
 void note_neighbor(const NeighborView& view) {
     /* 0xC01 and 0xC02 are raised when junk is found, not when a tool is built.
      * Sonar and grapple stay on B's own host state (set_tool_hooks). */
@@ -592,12 +606,6 @@ int designated_mimic_chest() {
     return kDesignatedMimicChest >= 0 ? kDesignatedMimicChest : g.mimic_id;
 }
 
-struct ChestSite {
-    int flag;
-    int area;
-    int room;
-};
-
 /* Flags TESTed on room load. Chest id is flag - 0x400. 0x440 stays a normal chest. */
 const ChestSite kChestCensus[] = {
     {0x440, 0x00, 2},
@@ -637,6 +645,8 @@ const ChestSite kChestCensus[] = {
     {0x466, 0x1A, 1},
     {0x44F, 0x1A, 6},
 };
+
+bool mimic_reward_is_key_item() { return false; }
 
 const ChestSite* chest_site(int chest_id) {
     if (chest_id < 0) return nullptr;
@@ -684,8 +694,16 @@ void note_mimic_placed(int slot) {
 int mimic_slot() { return g.mimic_slot; }
 void note_mimic_alive(bool alive) {
     if (g.mimic_slot < 0 || alive) return;
+    g.mimic_slot = -1;
+}
+
+void note_mimic_kill() {
+    if (g.mimic_slot < 0) return;
     g.mimic_defeated = true;
     g.mimic_slot = -1;
+    /* The chest function still grants 0x44B. Its contents are not a key item
+     * (mimic_reward_is_key_item) and are not listed in this tree, so they are
+     * not replayed here. */
 }
 
 /* 0x0B room 3. Actor Y is the warp frame (-1), not the integer floor (-151). */
@@ -859,14 +877,24 @@ int buff_existing_boss(int hp, int floor) {
     return buffed > 32767 ? 32767 : buffed;
 }
 
-bool custodian_buff_due(int actor, int hp) {
+bool custodian_buff_due(int actor, int hp, int slot, uint32_t header) {
     if (actor == 0 || hp <= 0 || !g.custodian_here) return false;
-    if (g.custodian_actor == actor) return false;
-    return true;
+    for (int i = 0; i < g.buff_count; i++) {
+        const State::SeenBuff& seen = g.buffs[i];
+        if (seen.header == header && (slot >= 0 ? seen.slot == slot : seen.actor == actor)) return false;
+    }
+    return g.buff_count < 2;
 }
 
-void note_custodian_buff(int actor) {
+void note_custodian_buff(int actor, int slot, uint32_t header) {
+    if (actor == 0 || g.buff_count >= 2) return;
+    for (int i = 0; i < g.buff_count; i++) {
+        const State::SeenBuff& seen = g.buffs[i];
+        if (seen.header == header && (slot >= 0 ? seen.slot == slot : seen.actor == actor)) return;
+    }
+    g.buffs[g.buff_count++] = State::SeenBuff{slot, actor, header};
     g.custodian_actor = actor;
+    g.custodian_header = header;
     g.custodian_floor = g.deep_floor;
 }
 
@@ -939,6 +967,7 @@ void on_world(int area_id, int entrance, int play_frames) {
         g.custodian_header = 0;
         g.custodian_raised = false;
         g.custodian_actor_set = false;
+        g.buff_count = 0;
         g.tint_r = g.tint_g = g.tint_b = 0;
     }
     if (changed && g.area == 0x1A) {
@@ -1048,25 +1077,16 @@ RgbTint scene_tint(bool gameplay) {
         goal_g = 110;
         goal_b = 60;
     }
-    auto decay = [](int cur, int goal) {
-        if (cur < goal) return std::min(goal, cur + 24);
-        if (cur > goal) return std::max(goal, cur - 24);
-        return cur;
-    };
     if (goal_r != 0 || goal_g != 0 || goal_b != 0) {
         g.tint_r = goal_r;
         g.tint_g = goal_g;
         g.tint_b = goal_b;
-    } else {
-        g.tint_r = decay(g.tint_r, 0);
-        g.tint_g = decay(g.tint_g, 0);
-        g.tint_b = decay(g.tint_b, 0);
     }
     RgbTint tint;
     tint.r = g.tint_r;
     tint.g = g.tint_g;
     tint.b = g.tint_b;
-    tint.active = g.tint_r != 0 || g.tint_g != 0 || g.tint_b != 0;
+    tint.active = goal_r != 0 || goal_g != 0 || goal_b != 0;
     return tint;
 }
 
@@ -1211,7 +1231,12 @@ Catch reel_fish(int cast_id, double seconds) {
 }
 
 namespace {
-std::mutex g_save_mu;
+std::recursive_mutex g_save_mu;
+std::map<std::string, std::string> g_blobs;
+std::string g_bound_key;
+bool g_bound_ready = false;
+bool g_unkeyed = false;
+bool g_adopt = false;
 int g_flag_ids[96];
 int g_flag_count = 0;
 uint64_t g_flag_sig = 0;
@@ -1280,8 +1305,39 @@ uint64_t flag_signature() {
 }
 } // namespace
 
+std::recursive_mutex& state_mutex() { return g_save_mu; }
+
+void bind_save_key(const std::string& key) {
+    std::lock_guard<std::recursive_mutex> lock(g_save_mu);
+    if (g_bound_ready && key == g_bound_key) return;
+    if (!g_bound_ready && g_unkeyed) {
+        g_blobs[key] = serialize();
+        g_unkeyed = false;
+    } else if (g_bound_ready) {
+        g_blobs[g_bound_key] = serialize();
+        const std::string folder = g.folder;
+        reset();
+        g.folder = folder;
+        g.loaded = true;
+        const auto found = g_blobs.find(key);
+        if (found != g_blobs.end()) deserialize(found->second);
+    }
+    g.sunken = false;
+    g_bound_key = key;
+    g_bound_ready = true;
+    g_flag_sig = 0;
+    g_adopt = true;
+}
+
+bool take_flag_adopt() {
+    std::lock_guard<std::recursive_mutex> lock(g_save_mu);
+    const bool adopt = g_adopt;
+    g_adopt = false;
+    return adopt;
+}
+
 FlagSpan current_flags() {
-    std::lock_guard<std::mutex> lock(g_save_mu);
+    std::lock_guard<std::recursive_mutex> lock(g_save_mu);
     const uint64_t sig = flag_signature();
     if (sig != g_flag_sig) {
         fill_flags(g_flag_ids, g_flag_count);
@@ -1369,6 +1425,14 @@ std::string serialize() {
     for (int i = 0; i < g.flutter_count; i++) out << g.flutter_parts[i] << ',';
     out << "\n";
     out << "mimic_defeated=" << (g.mimic_defeated ? 1 : 0) << "\n";
+    out << "range_best=";
+    for (int i = 0; i < 8; i++) out << g.range_best[i] << (i + 1 == 8 ? '\n' : ',');
+    out << "paint_open=";
+    for (bool open : g.paint_open) out << (open ? '1' : '0');
+    out << "\n";
+    out << "servbot_paid=" << g.servbot_paid << "\n";
+    out << "disc_played=" << (g.disc_played ? 1 : 0) << "\n";
+    out << "collapse_banked=" << (g.collapse_banked ? 1 : 0) << "\n";
     return out.str();
 }
 
@@ -1429,6 +1493,27 @@ bool deserialize(const std::string& text) {
                 } else if (ch >= '0' && ch <= '9') part = part * 10 + (ch - '0');
             }
         } else if (key == "mimic_defeated") g.mimic_defeated = value == "1";
+        else if (key == "servbot_paid") g.servbot_paid = std::max(0, std::atoi(value.c_str()));
+        else if (key == "disc_played") g.disc_played = value == "1";
+        else if (key == "collapse_banked") g.collapse_banked = value == "1";
+        else if (key == "paint_open") {
+            for (size_t i = 0; i < value.size() && i < 4; i++) g.paint_open[i] = value[i] == '1';
+        } else if (key == "range_best") {
+            int index = 0;
+            int score = 0;
+            bool any = false;
+            for (char ch : value) {
+                if (ch == ',') {
+                    if (index < 8) g.range_best[index++] = score;
+                    score = 0;
+                    any = false;
+                } else if (ch >= '0' && ch <= '9') {
+                    score = score * 10 + (ch - '0');
+                    any = true;
+                }
+            }
+            if (any && index < 8) g.range_best[index] = score;
+        }
     }
     g.trophy = g.lab;
     return true;
@@ -1436,8 +1521,19 @@ bool deserialize(const std::string& text) {
 
 bool save_to_folder(const std::string& folder) {
     if (folder.empty()) return false;
-    std::lock_guard<std::mutex> lock(g_save_mu);
-    const std::string text = serialize();
+    std::lock_guard<std::recursive_mutex> lock(g_save_mu);
+    if (g_bound_ready) g_blobs[g_bound_key] = serialize();
+    std::string text = serialize();
+    if (g_blobs.size() > 1) {
+        text.clear();
+        for (const auto& entry : g_blobs) {
+            text += "@@";
+            text += entry.first;
+            text += "\n";
+            text += entry.second;
+            if (entry.second.empty() || entry.second.back() != '\n') text.push_back('\n');
+        }
+    }
     if (text == g_saved_text) return true;
     std::error_code ec;
     std::filesystem::create_directories(folder, ec);
@@ -1460,7 +1556,37 @@ bool load_from_folder(const std::string& folder) {
     if (!in) return false;
     std::stringstream buffer;
     buffer << in.rdbuf();
-    return deserialize(buffer.str());
+    const std::string text = buffer.str();
+    if (text.rfind("@@", 0) != 0) {
+        g_unkeyed = true;
+        return deserialize(text);
+    }
+    g_blobs.clear();
+    std::string key;
+    std::string body;
+    bool in_section = false;
+    std::istringstream lines(text);
+    std::string line;
+    auto flush = [&]() {
+        if (!in_section) return;
+        g_blobs[key] = body;
+        body.clear();
+    };
+    while (std::getline(lines, line)) {
+        if (line.rfind("@@", 0) == 0) {
+            flush();
+            key = line.substr(2);
+            in_section = true;
+            continue;
+        }
+        if (in_section) {
+            body += line;
+            body.push_back('\n');
+        }
+    }
+    flush();
+    g_unkeyed = false;
+    return !g_blobs.empty();
 }
 
 void bind_save_folder(const std::string& folder) {
@@ -1476,7 +1602,7 @@ std::vector<ItemReport> reports() {
         {25, ItemStatus::Partial, "Collapse digs", "Timer and bank exist. No ruin trigger calls them."},
         {26, ItemStatus::Done, "Mirror ruins", "Live class 0x03 enemies in area 0x1A move once to rooms 2, 3, 4 and 6."},
         {27, ItemStatus::Partial, "Elite variants", "Strike logic is host-side. The player hurt hook does not see enemy victims."},
-        {28, ItemStatus::Partial, "Mimic chest", "Census chest 0x44B in area 0x13 room 5 moves a fighter already in that room. 0x440 stays loot. A room with no fighter pays normally."},
+        {28, ItemStatus::Partial, "Mimic chest", "Census chest 0x44B (class 0x07, area 0x13 room 5) adopts a class 0x03 fighter within 1536 units. 0x44B is not a key item. Its contents are not in this tree, so the chest function pays them. Only an HP-0 kill counts as a defeat."},
         {29, ItemStatus::Partial, "Bonne sparring", "Five rematches. No in-game trigger starts one."},
         {30, ItemStatus::Partial, "The Custodian", "A boss bar in area 0x17 room 0 is buffed once. That room has no confirmed boss, so the add waits."},
         {31, ItemStatus::Partial, "Roaming titan", "The play-time half marks the titan. Nothing in the world spawns it."},

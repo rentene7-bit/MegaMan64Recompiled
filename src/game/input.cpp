@@ -5,6 +5,7 @@
 #include "recomp.h"
 #include "recomp_input.h"
 #include "remaster.hpp"
+#include "addons.hpp"
 #include "zelda_config.h"
 #include "recomp_ui.h"
 #include "SDL.h"
@@ -131,6 +132,15 @@ bool sdl_event_filter(void* userdata, SDL_Event* event) {
                 }
                 if (!recompui::is_context_capturing_input() && keyevent->keysym.scancode == SDL_Scancode::SDL_SCANCODE_Q) {
                     remaster::set_weapon_wheel_open(!remaster::weapon_wheel_open());
+                }
+                if (!recompui::is_context_capturing_input() && keyevent->keysym.scancode == SDL_Scancode::SDL_SCANCODE_F6) {
+                    remaster::addon_request_special();
+                }
+                if (!recompui::is_context_capturing_input() && keyevent->keysym.scancode == SDL_Scancode::SDL_SCANCODE_F7) {
+                    remaster::addon_request_cycle(1);
+                }
+                if (!recompui::is_context_capturing_input() && keyevent->keysym.scancode == SDL_Scancode::SDL_SCANCODE_F8) {
+                    remaster::addon_request_confirm();
                 }
                 if (!recompui::is_context_capturing_input() && keyevent->keysym.scancode == SDL_Scancode::SDL_SCANCODE_LEFTBRACKET) {
                     remaster::cycle_weapon(-1);
@@ -740,11 +750,11 @@ void recomp::apply_joystick_deadzone(float x_in, float y_in, float* x_out, float
 
 void recomp::get_right_analog(float* x, float* y) {
     float x_val =
-        controller_axis_state((SDL_GameControllerAxis::SDL_CONTROLLER_AXIS_RIGHTX + 1), false) -
-        controller_axis_state(-(SDL_GameControllerAxis::SDL_CONTROLLER_AXIS_RIGHTX + 1), false);
+        controller_axis_state((SDL_GameControllerAxis::SDL_CONTROLLER_AXIS_RIGHTX + 1), true) -
+        controller_axis_state(-(SDL_GameControllerAxis::SDL_CONTROLLER_AXIS_RIGHTX + 1), true);
     float y_val =
-        controller_axis_state((SDL_GameControllerAxis::SDL_CONTROLLER_AXIS_RIGHTY + 1), false) -
-        controller_axis_state(-(SDL_GameControllerAxis::SDL_CONTROLLER_AXIS_RIGHTY + 1), false);
+        controller_axis_state((SDL_GameControllerAxis::SDL_CONTROLLER_AXIS_RIGHTY + 1), true) -
+        controller_axis_state(-(SDL_GameControllerAxis::SDL_CONTROLLER_AXIS_RIGHTY + 1), true);
     recomp::apply_joystick_deadzone(x_val, y_val, x, y);
 }
 

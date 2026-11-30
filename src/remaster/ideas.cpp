@@ -29,7 +29,8 @@ std::atomic<int> g_shadows{0};
 std::atomic<bool> g_outline{false};
 std::atomic<int> g_crt{0};
 std::atomic<bool> g_seamless{false};
-std::atomic<int> g_upscale{1};
+std::atomic<int> g_upscale{0};
+std::mutex g_rom_mutex;
 std::atomic<int> g_weapon{0};
 std::atomic<int> g_weapon_write{-1};
 std::atomic<bool> g_wheel{false};
@@ -250,7 +251,7 @@ const char* text_speed_name(TextSpeed speed) {
     }
 }
 bool dialogue_glyph(uint8_t value) {
-    return value < 0x84;
+    return value != 0 && value < 0x84;
 }
 
 int dialogue_extra_advance(const uint8_t* upcoming, int count) {
@@ -324,55 +325,20 @@ bool set_upscale_quality_name(const std::string& name) {
     if (name == "x2") { set_upscale_quality(UpscaleQuality::X2); return true; }
     return false;
 }
-void note_rom_path(const std::filesystem::path& path) { g_rom = path.string(); g_upscale_done = false; }
-std::filesystem::path rom_path() { return g_rom; }
+void note_rom_path(const std::filesystem::path& path) {
+    std::lock_guard lock(g_rom_mutex);
+    const auto bytes = path.u8string();
+    g_rom.assign(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+    g_upscale_done = false;
+}
+std::filesystem::path rom_path() {
+    std::lock_guard lock(g_rom_mutex);
+    return std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(g_rom.data()), g_rom.size()));
+}
 
 int upscale_step() {
-    if (g_upscale_done || upscale_quality() == UpscaleQuality::Off || g_rom.empty() || app_folder().empty()) {
-        return 0;
-    }
-    std::ifstream in(g_rom, std::ios::binary);
-    if (!in) {
-        g_upscale_done = true;
-        return 0;
-    }
-    in.seekg(0, std::ios::end);
-    const auto length = static_cast<size_t>(std::max<std::streamoff>(0, in.tellg()));
-    if (length < 64 * 1024) {
-        g_upscale_done = true;
-        return 0;
-    }
-    const int scale = upscale_quality() == UpscaleQuality::X4 ? 4 : 2;
-    const int cap = upscale::scan_cap_for_budget(texture_budget_bytes(texture_budget()), scale);
-    if (g_upscale_cursor >= cap) {
-        g_upscale_done = true;
-        return 0;
-    }
-    const size_t block = 32u * 32u * 2u;
-    const size_t offset = static_cast<size_t>(g_upscale_cursor) * 4096u;
-    g_upscale_cursor++;
-    if (offset + block > length) {
-        g_upscale_done = true;
-        return 0;
-    }
-    std::vector<uint8_t> bytes(block);
-    in.seekg(static_cast<std::streamoff>(offset));
-    in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-    if (in.gcount() != static_cast<std::streamsize>(bytes.size())) {
-        return 0;
-    }
-    upscale::Image decoded = upscale::from_rgba16(bytes.data(), 32, 32);
-    if (!upscale::looks_like_texture(decoded)) {
-        return 0;
-    }
-    upscale::Image scaled = scale >= 4 ? upscale::epx4(decoded) : upscale::epx2(decoded);
-    const auto png = upscale::write_png(scaled);
-    const auto dir = app_folder() / "texture_packs" / "generated";
-    std::error_code ec;
-    std::filesystem::create_directories(dir, ec);
-    std::ofstream out(dir / ("rom_" + std::to_string(offset) + ".png"), std::ios::binary);
-    out.write(reinterpret_cast<const char*>(png.data()), static_cast<std::streamsize>(png.size()));
-    return out ? 1 : 0;
+    /* The frame thread must not scan the ROM. Generation stays off until a background job exists. */
+    return 0;
 }
 
 void set_secondary_disc_path(const std::filesystem::path& path) {
@@ -413,7 +379,8 @@ bool lock_on_move_enabled() { return true; }
 
 /* pc1: 0 is Remove, 2 is Machine Buster, and 4 and 5 change the HUD and the
  * arm. No other index has been verified, so the swap does not visit them. */
-constexpr int kVerifiedWeapons[] = {0, 2, 4, 5};
+/* 0 and 2 are always present. 4 and 5 change the HUD but ownership is not verified. */
+constexpr int kVerifiedWeapons[] = {0, 2};
 
 int next_verified_weapon(int current, int delta) {
     if (delta >= 0) {
@@ -424,12 +391,12 @@ int next_verified_weapon(int current, int delta) {
         }
         return kVerifiedWeapons[0];
     }
-    for (int i = 3; i >= 0; i--) {
+    for (int i = static_cast<int>(sizeof(kVerifiedWeapons) / sizeof(kVerifiedWeapons[0])) - 1; i >= 0; i--) {
         if (kVerifiedWeapons[i] < current) {
             return kVerifiedWeapons[i];
         }
     }
-    return kVerifiedWeapons[3];
+    return kVerifiedWeapons[sizeof(kVerifiedWeapons) / sizeof(kVerifiedWeapons[0]) - 1];
 }
 
 void cycle_weapon(int delta) {
@@ -572,11 +539,6 @@ void tick_frame(double dt_seconds) {
     addons::tick(dt_seconds);
     if (g_run && !g_loading.load() && !photo_mode()) {
         g_run_seconds += std::clamp(dt_seconds, 0.0, 0.1) * (game_speed_percent() / 100.0);
-    }
-    if ((g_upscale_cursor % 4) == 0) {
-        upscale_step();
-    } else {
-        g_upscale_cursor++;
     }
 }
 

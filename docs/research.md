@@ -75,7 +75,7 @@ x86 has four hardware watchpoints. The script's `watch` lines are sampled once a
 
 ## What to send back
 
-Zip `research/out` after each script. Logs, diffs, call lists, and screenshots are the useful part. Do not commit the zip or the folder. Snapshots are full RDRAM and can contain the ROM's loaded data.
+Send `session.log` and the short text diffs. Do not send RDRAM snapshots (`snap_*.bin`), framebuffer dumps, or `*.tmem` texture dumps. Those files can contain the loaded ROM. Do not commit `research/out/`.
 
 The scripts and the expected lines are in `research/scripts/` and `docs/research_hooks.md`.
 

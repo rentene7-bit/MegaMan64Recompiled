@@ -12,6 +12,19 @@
 *.chd
 *.cue
 *.iso
+*.img
+*.ccd
+*.sub
+*.pbp
+*.ecm
+*.bin
+!patches/patches.bin
+*.tmem
+*.ppm
+snap_*.bin
+saves/
+autosave/
+retry/
 uploads/
 
 # Generated from the user's ROM at runtime. Do not commit.
@@ -84,4 +97,5 @@ gamecontrollerdb.txt
 .cache
 .idea
 build-*
+cmake-build/
 cmake-build-*

@@ -1,7 +1,11 @@
+#include "addons.hpp"
 #include "disc_internal.hpp"
 #include "remaster.hpp"
 #include "remaster_addons.hpp"
 #include "remaster_flags.h"
+#ifdef MM64R_RESEARCH
+#include "research.hpp"
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -50,7 +54,7 @@ bool is_save_name(const std::filesystem::path& path) {
     for (char& ch : ext) {
         ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
     }
-    return ext == ".sav" || ext == ".srm" || ext == ".sram" || ext == ".eep" || ext == ".fla" || ext == ".flash" || ext == ".save";
+    return ext == ".bin";
 }
 
 bool copy_file_limited(const std::filesystem::path& from, const std::filesystem::path& to, uint64_t& budget) {
@@ -91,6 +95,38 @@ void set_app_folder(const std::filesystem::path& folder) {
 
 std::filesystem::path app_folder() {
     return g_app_folder;
+}
+
+std::string save_file_identity() {
+    namespace fs = std::filesystem;
+    const fs::path dir = app_folder() / "saves";
+    std::error_code ec;
+    if (!fs::is_directory(dir, ec)) {
+        return {};
+    }
+    std::vector<std::string> names;
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        if (!fs::is_regular_file(it->path(), ec)) {
+            continue;
+        }
+        std::string ext = it->path().extension().string();
+        for (char& ch : ext) {
+            ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        }
+        if (ext == ".bin") {
+            names.push_back(it->path().filename().string());
+        }
+    }
+    if (names.empty()) {
+        return {};
+    }
+    std::sort(names.begin(), names.end());
+    std::string key;
+    for (const std::string& name : names) {
+        key.append(name);
+        key.push_back('|');
+    }
+    return key;
 }
 
 void set_disc_path(const std::filesystem::path& path) {
@@ -409,7 +445,8 @@ int bilerp_mode() {
 
 void adjust_fog(int16_t& start, int16_t& end) {
     const DrawDistance level = draw_distance();
-    if (level == DrawDistance::Off) {
+    const int lamp = lantern_fog_bonus();
+    if (level == DrawDistance::Off && lamp <= 0) {
         return;
     }
     int fog_start = start;
@@ -427,22 +464,32 @@ void adjust_fog(int16_t& start, int16_t& end) {
         fog_start = fog_end;
     }
     if (fog_end <= fog_start) {
-        start = static_cast<int16_t>(fog_start);
-        end = static_cast<int16_t>(fog_end);
-        return;
+        if (fog_start < 1000) {
+            fog_end = fog_start + 1;
+        } else {
+            fog_start = 999;
+            fog_end = 1000;
+        }
     }
     /* Low is a small, fill-rate-friendly push. Medium goes further and is still capped. */
-    const int scale_q8 = level == DrawDistance::Low ? 294 : 346;
-    int extra = ((fog_end - fog_start) * (scale_q8 - 256)) / 256;
-    if (extra < 0) {
-        extra = 0;
+    int extra = 0;
+    if (level != DrawDistance::Off) {
+        const int scale_q8 = level == DrawDistance::Low ? 294 : 346;
+        extra = ((fog_end - fog_start) * (scale_q8 - 256)) / 256;
+        if (extra < 0) {
+            extra = 0;
+        }
+        if (extra > 400) {
+            extra = 400;
+        }
     }
-    if (extra > 400) {
-        extra = 400;
-    }
-    fog_end += extra;
+    fog_end += extra + lamp;
     if (fog_end > 1000) {
         fog_end = 1000;
+    }
+    if (fog_end <= fog_start) {
+        fog_start = fog_end > 0 ? fog_end - 1 : 0;
+        fog_end = fog_start + 1;
     }
     start = static_cast<int16_t>(fog_start);
     end = static_cast<int16_t>(fog_end);
@@ -464,32 +511,46 @@ int widescreen_scale_q8(float window_aspect) {
     return std::clamp(static_cast<int>(scale * 256.0f + 0.5f), 128, 256);
 }
 
+int guest_half_offset(int element) {
+    return (element * 2) ^ 2;
+}
+
+int16_t read_guest_s16(const uint8_t* bytes, int element) {
+    uint16_t raw = 0;
+    std::memcpy(&raw, bytes + guest_half_offset(element), sizeof(raw));
+    return static_cast<int16_t>(raw);
+}
+
+void write_guest_s16(uint8_t* bytes, int element, uint16_t raw) {
+    std::memcpy(bytes + guest_half_offset(element), &raw, sizeof(raw));
+}
+
 bool scale_projection_matrix(void* mtx64, int scale_q8) {
     if (mtx64 == nullptr || scale_q8 == 256) {
         return false;
     }
     scale_q8 = std::clamp(scale_q8, 128, 256);
     auto* bytes = static_cast<uint8_t*>(mtx64);
-    int16_t ints[4];
-    uint16_t frac = 0;
-    std::memcpy(ints, bytes, sizeof(ints));
-    std::memcpy(&frac, bytes + 32, sizeof(frac));
-    if (ints[1] != 0 || ints[2] != 0 || ints[3] != 0 || ints[0] == 0) {
+    /* Guest halfwords sit at offset^2, so a plain load of the first pair reads m01. */
+    const int16_t m00 = read_guest_s16(bytes, 0);
+    const int16_t m01 = read_guest_s16(bytes, 1);
+    const int16_t m02 = read_guest_s16(bytes, 2);
+    const int16_t m03 = read_guest_s16(bytes, 3);
+    const uint16_t frac = static_cast<uint16_t>(read_guest_s16(bytes, 16));
+    if (m01 != 0 || m02 != 0 || m03 != 0 || m00 == 0) {
         return false;
     }
-    if (ints[0] > 32 || ints[0] < -32) {
+    if (m00 > 32 || m00 < -32) {
         return false;
     }
-    const int32_t fixed = (static_cast<int32_t>(ints[0]) << 16) | frac;
+    const int32_t fixed = (static_cast<int32_t>(m00) << 16) | frac;
     const int64_t scaled = (static_cast<int64_t>(fixed) * scale_q8) / 256;
     if (scaled > 0x7FFFFFFFLL || scaled < -0x80000000LL) {
         return false;
     }
     const auto result = static_cast<int32_t>(scaled);
-    const int16_t new_int = static_cast<int16_t>(result >> 16);
-    const uint16_t new_frac = static_cast<uint16_t>(result & 0xFFFF);
-    std::memcpy(bytes, &new_int, sizeof(new_int));
-    std::memcpy(bytes + 32, &new_frac, sizeof(new_frac));
+    write_guest_s16(bytes, 0, static_cast<uint16_t>(static_cast<int16_t>(result >> 16)));
+    write_guest_s16(bytes, 16, static_cast<uint16_t>(result & 0xFFFF));
     return true;
 }
 
@@ -525,7 +586,16 @@ WindowFit fit_window_to_display(int desired_w, int desired_h, int display_w, int
     return fit;
 }
 
+void request_field_save() {
+    g_last_autosave = {};
+}
+
 void tick_autosave() {
+#ifdef MM64R_RESEARCH
+    if (mm64r::warp_blocks_save()) {
+        return;
+    }
+#endif
     if (g_app_folder.empty()) {
         return;
     }
@@ -541,9 +611,6 @@ void tick_autosave() {
             saves.push_back(path);
         }
     };
-    for (std::filesystem::directory_iterator it(g_app_folder, ec), end; !ec && it != end; it.increment(ec)) {
-        consider(it->path());
-    }
     const auto save_dir = g_app_folder / "saves";
     if (std::filesystem::is_directory(save_dir, ec)) {
         for (std::filesystem::directory_iterator it(save_dir, ec), end; !ec && it != end; it.increment(ec)) {
@@ -555,6 +622,8 @@ void tick_autosave() {
     }
     const auto dest_root = g_app_folder / "autosave";
     std::filesystem::create_directories(dest_root, ec);
+    std::filesystem::remove_all(dest_root / "slot3", ec);
+    ec.clear();
     std::filesystem::rename(dest_root / "slot2", dest_root / "slot3", ec);
     ec.clear();
     std::filesystem::rename(dest_root / "slot1", dest_root / "slot2", ec);
