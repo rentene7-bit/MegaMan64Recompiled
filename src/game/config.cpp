@@ -263,10 +263,9 @@ bool save_general_config(const std::filesystem::path& path) {
     config_json["remaster_text_speed"] = remaster::text_speed_name(remaster::text_speed());
     config_json["remaster_lights"] = remaster::effect_level_name(remaster::dynamic_lights());
     config_json["remaster_shadows"] = remaster::effect_level_name(remaster::shadows());
-    config_json["remaster_upscale"] = remaster::upscale_quality_name(remaster::upscale_quality());
+    config_json["remaster_upscale"] = "Off";
     config_json["remaster_seamless"] = remaster::seamless();
     config_json["remaster_randomizer_seed"] = remaster::randomizer_seed();
-    config_json["rom_path"] = remaster::rom_path().string();
 
     return save_json_with_backups(path, config_json);
 }
@@ -308,10 +307,9 @@ void set_general_settings_from_json(const nlohmann::json& config_json) {
     if (remaster::set_effect_level_name(shadows, from_or_default(config_json, "remaster_shadows", std::string("Off")))) {
         remaster::set_shadows(shadows);
     }
-    remaster::set_upscale_quality_name(from_or_default(config_json, "remaster_upscale", std::string("x2")));
+    remaster::set_upscale_quality_name(std::string("Off"));
     remaster::set_seamless(from_or_default(config_json, "remaster_seamless", false));
     remaster::set_randomizer_seed(from_or_default(config_json, "remaster_randomizer_seed", std::string()));
-    remaster::note_rom_path(from_or_default(config_json, "rom_path", std::string()));
 }
 
 bool load_general_config(const std::filesystem::path& path) {

@@ -177,8 +177,7 @@ extern "C" void remaster_text_pointer(uint8_t* rdram, recomp_context* ctx) {
     ctx->r2 = static_cast<gpr>(static_cast<int64_t>(static_cast<int32_t>(pointer + remaster::dialogue_extra_advance(upcoming, count))));
 }
 
-extern "C" void remaster_shrink_wait(uint8_t* rdram, recomp_context* ctx) {
-    (void)rdram;
+void shrink_wait(recomp_context* ctx, int floor_at) {
     int32_t value = static_cast<int32_t>(ctx->r2);
     if (value < 0) {
         value = 0;
@@ -199,7 +198,23 @@ extern "C" void remaster_shrink_wait(uint8_t* rdram, recomp_context* ctx) {
     if (cut > value) {
         cut = value;
     }
-    ctx->r2 = static_cast<gpr>(static_cast<uint32_t>(value - cut));
+    int result = value - cut;
+    if (result < floor_at) {
+        result = floor_at;
+    }
+    ctx->r2 = static_cast<gpr>(static_cast<uint32_t>(result));
+}
+
+extern "C" void remaster_shrink_wait(uint8_t* rdram, recomp_context* ctx) {
+    (void)rdram;
+    /* 0xA4 already subtracted 1 before this store. Zero is a finished wait. */
+    shrink_wait(ctx, 0);
+}
+
+extern "C" void remaster_shrink_wait_pre(uint8_t* rdram, recomp_context* ctx) {
+    (void)rdram;
+    /* The next instruction subtracts 1. Leaving 1 makes that land on 0. */
+    shrink_wait(ctx, 1);
 }
 
 extern "C" void remaster_play_voice(uint8_t* rdram, recomp_context* ctx) {

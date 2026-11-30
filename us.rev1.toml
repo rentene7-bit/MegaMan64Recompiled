@@ -212,7 +212,7 @@ text = "remaster_note_boss_bar(rdram, ctx);"
 [[patches.hook]]
 func = "func_80061838_3CC38"
 before_vram = 0x800619D0
-text = "remaster_shrink_wait(rdram, ctx);"
+text = "remaster_shrink_wait_pre(rdram, ctx);"
 
 # v0 is the revealed pointer at +0x6C after its mandatory +1. Step over up to
 # two more bytes below 0x84. An opcode stays for its handler.
@@ -227,17 +227,17 @@ text = "remaster_text_pointer(rdram, ctx);"
 [[patches.hook]]
 func = "func_80061F14_3D314"
 before_vram = 0x80062020
-text = "remaster_shrink_wait(rdram, ctx);"
+text = "remaster_shrink_wait_pre(rdram, ctx);"
 
 [[patches.hook]]
 func = "func_80062088_3D488"
 before_vram = 0x80062138
-text = "remaster_shrink_wait(rdram, ctx);"
+text = "remaster_shrink_wait_pre(rdram, ctx);"
 
 [[patches.hook]]
 func = "func_8006219C_3D59C"
 before_vram = 0x80062210
-text = "remaster_shrink_wait(rdram, ctx);"
+text = "remaster_shrink_wait_pre(rdram, ctx);"
 
 # Roll's line uses these two, from the 0x800B07BC table:
 # 0x9F -> func_8006323C (fixed wait 10), 0xA4 -> func_8006331C (16-bit wait).
@@ -245,7 +245,7 @@ text = "remaster_shrink_wait(rdram, ctx);"
 [[patches.hook]]
 func = "func_8006323C_3E63C"
 before_vram = 0x80063304
-text = "remaster_shrink_wait(rdram, ctx);"
+text = "remaster_shrink_wait_pre(rdram, ctx);"
 
 [[patches.hook]]
 func = "func_8006331C_3E71C"

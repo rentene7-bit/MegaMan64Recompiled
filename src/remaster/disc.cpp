@@ -830,7 +830,7 @@ void index_xa(Image& image, const std::vector<DirectoryRecord>& files, std::vect
             if (!image.read_raw(file.lba + i, raw)) {
                 break;
             }
-            if ((raw[18] & 0x80) != 0) {
+            if ((raw[18] & 0x01) != 0) {
                 break;
             }
             if ((raw[18] & 0x04) == 0) {
@@ -930,7 +930,8 @@ std::string summary_for(const DiscReport& report) {
 
 void fill_report_from_image(Image& image, const std::filesystem::path& path, const std::string& format, DiscReport& report, std::vector<XaStream>& xa, std::vector<SeqFile>& seq) {
     report.loaded = true;
-    report.path = path.string();
+    const auto path_bytes = path.u8string();
+    report.path = std::string(reinterpret_cast<const char*>(path_bytes.data()), path_bytes.size());
     report.format = format;
     report.has_raw_audio = image.has_raw();
     uint8_t pvd[2048] = {};
