@@ -17,6 +17,11 @@
 *.sub
 *.pbp
 *.ecm
+*.zip
+*.7z
+*.mdf
+*.mds
+*.nrg
 *.bin
 !patches/patches.bin
 *.tmem
@@ -31,6 +36,8 @@ uploads/
 texture_packs/
 generated/
 research/out/
+session.log
+diff_*.txt
 patches/patches.bin
 patches/*.o
 patches/*.d

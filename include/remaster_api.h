@@ -16,6 +16,7 @@ void remaster_consume_cutscene_skip(uint8_t* rdram, recomp_context* ctx);
 void remaster_play_voice(uint8_t* rdram, recomp_context* ctx);
 void remaster_text_pointer(uint8_t* rdram, recomp_context* ctx);
 void remaster_shrink_wait(uint8_t* rdram, recomp_context* ctx);
+void remaster_shrink_wait_pre(uint8_t* rdram, recomp_context* ctx);
 void remaster_note_player(uint8_t* rdram, recomp_context* ctx);
 void remaster_note_player_ctx(uint8_t* rdram, recomp_context* ctx);
 void remaster_scale_damage(uint8_t* rdram, recomp_context* ctx);

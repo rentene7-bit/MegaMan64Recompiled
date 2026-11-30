@@ -142,12 +142,8 @@ bool sdl_event_filter(void* userdata, SDL_Event* event) {
                 if (!recompui::is_context_capturing_input() && keyevent->keysym.scancode == SDL_Scancode::SDL_SCANCODE_F8) {
                     remaster::addon_request_confirm();
                 }
-                if (!recompui::is_context_capturing_input() && keyevent->keysym.scancode == SDL_Scancode::SDL_SCANCODE_LEFTBRACKET) {
-                    remaster::cycle_weapon(-1);
-                }
-                if (!recompui::is_context_capturing_input() && keyevent->keysym.scancode == SDL_Scancode::SDL_SCANCODE_RIGHTBRACKET) {
-                    remaster::cycle_weapon(1);
-                }
+                /* [ and ] stay unbound. 0x80205640 is the owned-weapon word, but the
+                 * bit for each index was not verified, so nothing is equipped from here. */
                 if (!should_override_keystate(keyevent->keysym.scancode, static_cast<SDL_Keymod>(keyevent->keysym.mod))) {
                     queue_if_enabled(event);
                 }

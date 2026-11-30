@@ -715,6 +715,7 @@ int main(int argc, char** argv) {
     REGISTER_FUNC(remaster_play_voice);
     REGISTER_FUNC(remaster_text_pointer);
     REGISTER_FUNC(remaster_shrink_wait);
+    REGISTER_FUNC(remaster_shrink_wait_pre);
     REGISTER_FUNC(remaster_note_player);
     REGISTER_FUNC(remaster_note_player_ctx);
     REGISTER_FUNC(remaster_scale_damage);
