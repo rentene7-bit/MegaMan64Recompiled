@@ -95,6 +95,38 @@ std::filesystem::path app_folder() {
     return g_app_folder;
 }
 
+std::string save_file_identity() {
+    namespace fs = std::filesystem;
+    const fs::path dir = app_folder() / "saves";
+    std::error_code ec;
+    if (!fs::is_directory(dir, ec)) {
+        return {};
+    }
+    std::vector<std::string> names;
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        if (!fs::is_regular_file(it->path(), ec)) {
+            continue;
+        }
+        std::string ext = it->path().extension().string();
+        for (char& ch : ext) {
+            ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        }
+        if (ext == ".bin") {
+            names.push_back(it->path().filename().string());
+        }
+    }
+    if (names.empty()) {
+        return {};
+    }
+    std::sort(names.begin(), names.end());
+    std::string key;
+    for (const std::string& name : names) {
+        key.append(name);
+        key.push_back('|');
+    }
+    return key;
+}
+
 void set_disc_path(const std::filesystem::path& path) {
     stop_ps1_audio();
     disc::load(path);

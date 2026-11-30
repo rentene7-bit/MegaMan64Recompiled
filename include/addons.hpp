@@ -64,6 +64,10 @@ struct AddonView {
     int entrance = 0;
     int zenny = 0;
     int hp = 0;
+    /* Highest of the current HP, player+0xB0 when it is at least that, and the
+     * highest player HP already recorded. +0xB0 is the spawn twin of HP, not a
+     * confirmed max on a 160 HP continue. */
+    int hp_max = 0;
     bool vanilla_right_chest = false; /* flag 0x440 */
     bool vanilla_left_chest = false;  /* flag 0x441 */
     bool tutorial_done = false;       /* flag 0x610 */
@@ -72,8 +76,11 @@ struct AddonView {
 struct AddonEdit {
     int zenny_delta = 0;
     int hp_delta = 0;
+    int hp_cap = 0;
     int flags_to_set[8] = {};
     int flag_count = 0;
+    bool field_save = false;
+    bool write_fusion = false;
     std::string note;
 };
 
@@ -129,9 +136,18 @@ constexpr int kPickupSlots = 64;
 constexpr int kPickupTypeOff = 0x2;
 constexpr int kPickupDropType = 0x87;
 constexpr uint32_t kLockOnId = 0x8017B664u;
+constexpr uint32_t kPlayerGuest = 0x802049B0u;
 constexpr uint32_t kPlayerPos16 = 0x802049C4u;
-/* Past addon flags 0xC00-0xCFF (which end at 0x80205747). Three s16s. */
-constexpr uint32_t kDecoyPosGuest = 0x80205800u;
+constexpr int kPlayerYaw = 0x56;
+/* Spawn writes the same 80 here and at +0x6E. Not confirmed as the live max. */
+constexpr int kPlayerHpTwin = 0xB0;
+/* Past addon flags 0xC00-0xCFF (which end at 0x80205747).
+ * The three aim hooks were not disassembled here, so this is not 6 bytes.
+ * The copy is the player prefix through yaw: base+0x14 is the position the
+ * hooks substitute, and base+0x56 is the facing halfword. */
+constexpr uint32_t kDecoyBase = 0x80205800u;
+constexpr uint32_t kDecoyBytes = 0x60u;
+constexpr uint32_t kDecoyPosGuest = kDecoyBase + 0x14u;
 
 struct ShotSpawn {
     int half = kShotLight;
@@ -276,8 +292,14 @@ int lantern_fog_bonus();
 void addon_start_freeze();
 bool addon_freeze_step();
 int resonance_zoom_q8(int base);
-void addon_note_victim(int address);
-int addon_victim();
+struct ActorRef {
+    int slot = -1;
+    uint32_t header = 0;
+};
+
+void addon_note_victim(int slot, uint32_t header);
+void addon_clear_victim();
+bool addon_peek_victim(ActorRef& out);
 int addon_take_sentry_damage();
 int addon_charge_meter();
 bool addon_charge_built();
@@ -297,6 +319,14 @@ void addon_queue_vault_door(const VaultDoor& door);
 bool addon_peek_vault_door(VaultDoor& door);
 void addon_clear_vault_door();
 bool addon_vault_door_expired();
+void addon_note_vault_sent();
+void addon_note_vault_dropped();
+AddonEdit addon_settle_vault(int area, int room);
+/* Story flags follow a save-file name, not the global config. An empty key
+ * leaves the live flags clear. */
+void addon_bind_story(const std::string& key);
+void addon_mark_config_dirty();
+bool addon_take_config_dirty();
 bool near_flutter_vault_door(int x, int y, int z);
 AddonEdit addon_flutter_vault(int area, int room, int x, int y, int z, bool action, bool sonar_built);
 void addon_note_enemy_hp(int hp);

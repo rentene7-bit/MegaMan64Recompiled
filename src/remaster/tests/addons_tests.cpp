@@ -47,7 +47,10 @@ int run_addon_tests() {
     AddonEdit marked = addon_command(AddonVerb::Ping, AddonId::Sonar, world);
     expect(marked.flag_count == 1, "ping sets a mark flag");
     AddonEdit vault = addon_command(AddonVerb::OpenVault, AddonId::Vaults, world);
-    expect(vault.zenny_delta == 800, "area 0 vault pays 800");
+    expect(vault.zenny_delta == 0, "area 0 vault waits for the room change");
+    addon_note_vault_sent();
+    AddonEdit paid = addon_settle_vault(0, 3);
+    expect(paid.zenny_delta == 800, "area 0 vault pays 800 after the warp");
     AddonEdit again = addon_command(AddonVerb::OpenVault, AddonId::Vaults, world);
     expect(again.zenny_delta == 0, "vault does not pay twice");
 
@@ -59,7 +62,10 @@ int run_addon_tests() {
     addon_command(AddonVerb::FindJunk, AddonId::Grapple, world);
     addon_command(AddonVerb::Build, AddonId::Grapple, world);
     AddonEdit opened = addon_command(AddonVerb::OpenVault, AddonId::Vaults, world);
-    expect(opened.zenny_delta == 1200, "grapple vault pays 1200");
+    expect(opened.zenny_delta == 0, "grapple vault waits for the corridor");
+    addon_note_vault_sent();
+    opened = addon_settle_vault(0x13, 12);
+    expect(opened.zenny_delta == 1200, "grapple vault pays 1200 after the warp");
 
     addon_command(AddonVerb::FindJunk, AddonId::Magnet, world);
     addon_command(AddonVerb::Build, AddonId::Magnet, world);
@@ -68,6 +74,8 @@ int run_addon_tests() {
     addon_command(AddonVerb::Build, AddonId::Arc, world);
     addon_command(AddonVerb::Ping, AddonId::Sonar, world);
     AddonEdit magnet = addon_command(AddonVerb::OpenVault, AddonId::Vaults, world);
+    addon_note_vault_sent();
+    magnet = addon_settle_vault(0x1A, 6);
     expect(magnet.zenny_delta == 800 + 800 + 200, "arc vault adds the magnet bonus");
 
     addon_reset();
@@ -80,6 +88,8 @@ int run_addon_tests() {
     addon_command(AddonVerb::Build, AddonId::Sonar, world);
     addon_command(AddonVerb::Ping, AddonId::Sonar, world);
     addon_command(AddonVerb::OpenVault, AddonId::Vaults, world);
+    addon_note_vault_sent();
+    expect(addon_settle_vault(0, 3).zenny_delta == 800, "deep gate waits until the vault room loads");
     AddonEdit floor1 = addon_command(AddonVerb::DeepPush, AddonId::DeepGate, world);
     expect(floor1.zenny_delta == 0, "deep gate does not bank on the way down");
     addon_command(AddonVerb::DeepPush, AddonId::DeepGate, world);
@@ -120,10 +130,11 @@ int run_addon_tests() {
     addon_reset();
     world = rich();
     world.hp = 20;
+    world.hp_max = 50;
     addon_command(AddonVerb::FindJunk, AddonId::Relay, world);
     addon_command(AddonVerb::Build, AddonId::Relay, world);
     AddonEdit heal = addon_tick(world);
-    expect(heal.hp_delta == 40, "pocket relay heals once");
+    expect(heal.hp_delta == 30 && heal.field_save && heal.hp_cap == 50, "pocket relay heals up to the known max");
     AddonEdit second = addon_tick(world);
     expect(second.hp_delta == 0, "pocket relay does not repeat in the same ruin");
 
@@ -193,6 +204,8 @@ int run_addon_tests() {
     expect(tools::kFlagLo == 0xC00 && tools::kFlagHi == 0xCFF, "published flag range is 0xC00-0xCFF");
     addon_command(AddonVerb::Ping, AddonId::Sonar, world);
     addon_command(AddonVerb::OpenVault, AddonId::Vaults, world);
+    addon_note_vault_sent();
+    addon_settle_vault(0, 3);
     addon_command(AddonVerb::DeepPush, AddonId::DeepGate, world);
     expect(tools::deep_gate_floor() == 1, "deep gate floor is visible to the other branch");
     expect(addon_take_scene_reload(), "descending requests the scene reload");
@@ -280,7 +293,7 @@ int run_addon_tests() {
     world = rich();
     addon_command(AddonVerb::FindJunk, AddonId::Sentry, world);
     addon_command(AddonVerb::Build, AddonId::Sentry, world);
-    addon_note_victim(0x802049B0);
+    addon_note_victim(0, 0x03201100u);
     int sentry_hits = 0;
     for (int i = 0; i < 45; ++i) {
         sentry_hits += addon_take_sentry_damage();
@@ -296,7 +309,10 @@ int run_addon_tests() {
     world.area = 0x13;
     addon_command(AddonVerb::Ping, AddonId::Sonar, world);
     AddonEdit grabbed = addon_command(AddonVerb::UseGear, AddonId::Grapple, world);
-    expect(grabbed.zenny_delta == 1200, "grapple action opens the marked vault");
+    expect(grabbed.zenny_delta == 0, "grapple action requests the vault");
+    addon_note_vault_sent();
+    grabbed = addon_settle_vault(0x13, 12);
+    expect(grabbed.zenny_delta == 1200, "grapple action pays after the room changes");
     VaultDoor door;
     expect(addon_peek_vault_door(door) && door.area == 0x13 && door.room == 12, "grapple vault requests the corridor");
     expect(door.x == 192 && door.y == -1 && door.z == -352 && door.yaw == 0, "corridor arrival matches the door trace");
@@ -309,7 +325,10 @@ int run_addon_tests() {
     AddonEdit closed = addon_flutter_vault(0x1B, 6, -479, -151, -223, true, false);
     expect(closed.zenny_delta == 0, "the flutter vault stays shut without sonar");
     AddonEdit opened_door = addon_flutter_vault(0x1B, 6, -490, -151, -210, true, true);
-    expect(opened_door.zenny_delta == 800, "sonar and c-down open the flutter vault");
+    expect(opened_door.zenny_delta == 0, "sonar and c-down request the flutter door");
+    addon_note_vault_sent();
+    opened_door = addon_settle_vault(0x1B, 7);
+    expect(opened_door.zenny_delta == 800, "the flutter vault pays after room 7 loads");
     expect(addon_peek_vault_door(door) && door.area == 0x1B && door.room == 7, "the press requests room 7");
     expect(door.x == 192 && door.y == -1 && door.z == -352 && door.yaw == 0, "room 7 arrival matches the trace");
     AddonEdit twice = addon_flutter_vault(0x1B, 6, -479, -151, -223, true, true);
@@ -403,15 +422,34 @@ int run_addon_tests() {
     }
     expect(frozen == 24, "coolant keeps a victim frozen for 24 steps");
     world = rich();
-    addon_command(AddonVerb::FindJunk, AddonId::Charge, world);
-    addon_command(AddonVerb::FindJunk, AddonId::Pierce, world);
-    addon_command(AddonVerb::Build, AddonId::Charge, world);
-    addon_command(AddonVerb::Build, AddonId::Pierce, world);
-    addon_tick(world);
+    addon_command(AddonVerb::FindJunk, AddonId::Resonance, world);
+    addon_command(AddonVerb::Build, AddonId::Resonance, world);
     expect(resonance_zoom_q8(256) == 224, "resonance narrows the projection");
+    addon_command(AddonVerb::UseGear, AddonId::Resonance, world);
+    expect(resonance_zoom_q8(256) == 256, "resonance can be turned off");
+    addon_command(AddonVerb::UseGear, AddonId::Resonance, world);
+    expect(resonance_zoom_q8(256) == 224, "resonance can be turned back on");
     seek.to_x = 0;
     seek.to_z = 0;
     expect(steer_shot(seek).vel_x == 0, "arc chain keeps its velocity without a victim");
+
+    addon_reset();
+    world = rich();
+    addon_bind_story("slot-a.bin|");
+    addon_command(AddonVerb::FindJunk, AddonId::Sonar, world);
+    addon_command(AddonVerb::Build, AddonId::Sonar, world);
+    addon_command(AddonVerb::Ping, AddonId::Sonar, world);
+    const std::string saved = addon_save_blob();
+    addon_bind_story("slot-b.bin|");
+    AddonEdit other = addon_command(AddonVerb::OpenVault, AddonId::Vaults, world);
+    expect(other.note.find("No marked") != std::string::npos, "a second save file starts with no vault mark");
+    addon_reset();
+    addon_load_blob(saved);
+    AddonEdit unbound = addon_command(AddonVerb::OpenVault, AddonId::Vaults, world);
+    expect(unbound.note.find("No marked") != std::string::npos, "a new game does not inherit another file's mark");
+    addon_bind_story("slot-a.bin|");
+    AddonEdit restored = addon_command(AddonVerb::OpenVault, AddonId::Vaults, world);
+    expect(restored.note.find("Waiting") != std::string::npos, "the marked save still has its ping");
 
     return g_failed;
 }

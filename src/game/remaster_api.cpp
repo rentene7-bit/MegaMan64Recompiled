@@ -16,7 +16,12 @@ namespace {
 
 std::atomic<int32_t> g_player_guest{0};
 int prev_enemy_hp[remaster::kEnemySlots] = {};
+uint32_t prev_enemy_header[remaster::kEnemySlots] = {};
 bool seen_enemy_hp[remaster::kEnemySlots] = {};
+int pool_area = -1;
+int pool_room = -1;
+int seen_area = -1;
+int seen_room = -1;
 int32_t g_scaled_victim = 0;
 int32_t g_scaled_player = 0;
 int g_scaled_amount = 0;
@@ -64,27 +69,28 @@ void apply_edit(uint8_t* rdram, int32_t player, const remaster::AddonEdit& edit)
     }
     if (edit.hp_delta != 0) {
         int next = MEM_H(0x6E, player) + edit.hp_delta;
+        const int cap = edit.hp_cap > 0 ? edit.hp_cap : 999;
         if (next < 0) {
             next = 0;
         }
-        if (next > 999) {
-            next = 999;
+        if (next > cap) {
+            next = cap;
         }
         MEM_H(0x6E, player) = static_cast<int16_t>(next);
     }
     for (int i = 0; i < edit.flag_count; ++i) {
         write_flag(rdram, edit.flags_to_set[i]);
     }
-    if (edit.note.find("Pocket Relay") != std::string::npos) {
+    if (edit.field_save) {
         remaster::request_field_save();
     }
-    if (edit.note.find("fused") != std::string::npos) {
+    if (edit.write_fusion) {
         const int64_t part = guest_at(remaster::kPartByteGuest);
         const int hybrid = remaster::fusion_part_byte(MEM_BU(0, part), MEM_BU(0, part + 1));
         MEM_BU(0, part) = static_cast<uint8_t>(hybrid);
     }
     if (persist) {
-        zelda64::save_config();
+        remaster::addon_mark_config_dirty();
     }
 }
 
@@ -101,9 +107,27 @@ void remember_player(uint8_t* rdram, int32_t player) {
     world.entrance = MEM_BU(0, guest_at(remaster::kEntranceGuest));
     world.zenny = MEM_HU(0, guest_at(remaster::kZennyGuest));
     world.hp = hp;
+    int hp_max = hp;
+    const int twin = MEM_H(remaster::kPlayerHpTwin, player);
+    if (twin > hp_max) {
+        hp_max = twin;
+    }
+    const int seen_max = remaster::actor_max_hp(0);
+    if (seen_max > hp_max) {
+        hp_max = seen_max;
+    }
+    world.hp_max = hp_max;
     world.vanilla_right_chest = read_flag(rdram, 0x440);
     world.vanilla_left_chest = read_flag(rdram, 0x441);
     world.tutorial_done = read_flag(rdram, 0x610);
+    if (world.area != seen_area || world.entrance != seen_room) {
+        if (seen_area >= 0) {
+            remaster::addon_clear_victim();
+        }
+        seen_area = world.area;
+        seen_room = world.entrance;
+    }
+    remaster::addon_bind_story(remaster::save_file_identity());
     apply_edit(rdram, player, remaster::addon_tick(world));
     world.zenny = MEM_HU(0, guest_at(remaster::kZennyGuest));
     world.hp = MEM_H(0x6E, player);
@@ -113,13 +137,16 @@ void remember_player(uint8_t* rdram, int32_t player) {
         world.area, world.entrance, MEM_W(0, guest_at(0x80162830u)), MEM_W(0, guest_at(0x80162834u)),
         MEM_W(0, guest_at(0x80162838u)), action, remaster::addon_built(remaster::AddonId::Sonar));
     apply_edit(rdram, player, flutter);
+    apply_edit(rdram, player, remaster::addon_settle_vault(world.area, world.entrance));
     const int buttons = MEM_HU(remaster::kButtonHeld, player);
     remaster::addon_hold_fire((buttons & remaster::kFireButton) != 0);
     if (remaster::addon_take_decoy_place()) {
-        const int64_t decoy = guest_at(remaster::kDecoyPosGuest);
-        MEM_H(0, decoy) = MEM_H(0x14, player);
-        MEM_H(2, decoy) = MEM_H(0x16, player);
-        MEM_H(4, decoy) = MEM_H(0x18, player);
+        /* Aim hooks receive player+0x14. Copy the prefix through yaw so a read
+         * past the three position halfwords still lands in the decoy. */
+        const int64_t decoy = guest_at(remaster::kDecoyBase);
+        for (uint32_t byte = 0; byte < remaster::kDecoyBytes; ++byte) {
+            MEM_B(byte, decoy) = MEM_B(byte, player);
+        }
     }
     if (remaster::addon_charge_built()) {
         MEM_BU(0, guest_at(remaster::kPartByteGuest + 1u)) = 0;
@@ -149,32 +176,35 @@ void remember_player(uint8_t* rdram, int32_t player) {
         }
         MEM_H(0x48, player) = static_cast<int16_t>(next);
     }
-    if (remaster::addon_freeze_step()) {
-        const int32_t frozen = remaster::addon_victim();
-        if (guest_ram(frozen)) {
-            MEM_H(0x44, frozen) = 0;
-            MEM_H(0x48, frozen) = 0;
+    remaster::ActorRef victim;
+    const bool have_victim = remaster::addon_peek_victim(victim);
+    int64_t victim_actor = 0;
+    bool victim_ok = false;
+    if (have_victim) {
+        victim_actor = guest_at(remaster::kEnemyPool + static_cast<uint32_t>(victim.slot * remaster::kEnemyStride));
+        const uint32_t mask = static_cast<uint32_t>(MEM_W(0, guest_at(remaster::kEnemyLiveMask)));
+        const int header_byte = MEM_BU(0, victim_actor);
+        const uint32_t header_word = static_cast<uint32_t>(MEM_W(0, victim_actor));
+        const bool bit = (mask & (0x80000000u >> victim.slot)) != 0;
+        victim_ok = bit && header_byte == 0x03 && header_word == victim.header && MEM_H(0x6E, victim_actor) > 0;
+        if (!victim_ok) {
+            remaster::addon_clear_victim();
         }
     }
+    if (remaster::addon_freeze_step() && victim_ok) {
+        MEM_H(0x44, victim_actor) = 0;
+        MEM_H(0x48, victim_actor) = 0;
+    }
     const int sentry = remaster::addon_take_sentry_damage();
-    const int32_t sentry_target = remaster::addon_victim();
-    if (sentry > 0 && guest_ram(sentry_target)) {
-        int hp = MEM_H(0x6E, sentry_target) - sentry;
+    if (sentry > 0 && victim_ok) {
+        int hp = MEM_H(0x6E, victim_actor) - sentry;
         if (hp < 1) {
             hp = 1;
         }
-        MEM_H(0x6E, sentry_target) = static_cast<int16_t>(hp);
-        const uint32_t guest = static_cast<uint32_t>(sentry_target);
-        if (guest >= remaster::kEnemyPool) {
-            const uint32_t delta = guest - remaster::kEnemyPool;
-            if (delta % static_cast<uint32_t>(remaster::kEnemyStride) == 0) {
-                const int slot = static_cast<int>(delta / static_cast<uint32_t>(remaster::kEnemyStride));
-                if (slot >= 0 && slot < remaster::kEnemySlots) {
-                    prev_enemy_hp[slot] = hp;
-                    seen_enemy_hp[slot] = true;
-                }
-            }
-        }
+        MEM_H(0x6E, victim_actor) = static_cast<int16_t>(hp);
+        prev_enemy_hp[victim.slot] = hp;
+        prev_enemy_header[victim.slot] = victim.header;
+        seen_enemy_hp[victim.slot] = true;
         remaster::addon_note_enemy_hp(hp);
     }
     /* Absolute address confirmed on pc1. 0 is Remove, 2 is Machine Buster. */
@@ -240,7 +270,18 @@ void apply_enemy_drop(uint8_t* rdram, int32_t actor, int drop) {
     }
     MEM_H(0x6E, actor) = static_cast<int16_t>(next);
     remaster::addon_note_enemy_hit(next, out.amount);
-    remaster::addon_note_victim(actor);
+    const uint32_t guest = static_cast<uint32_t>(actor);
+    if (guest >= remaster::kEnemyPool) {
+        const uint32_t delta = guest - remaster::kEnemyPool;
+        if (delta % static_cast<uint32_t>(remaster::kEnemyStride) == 0) {
+            const int slot = static_cast<int>(delta / static_cast<uint32_t>(remaster::kEnemyStride));
+            const int header_byte = MEM_BU(0, actor);
+            const uint32_t header_word = static_cast<uint32_t>(MEM_W(0, actor));
+            if (slot >= 0 && slot < remaster::kEnemySlots && header_byte == 0x03) {
+                remaster::addon_note_victim(slot, header_word);
+            }
+        }
+    }
     remaster::addon_note_victim_pos(MEM_W(0x1C, actor), MEM_W(0x24, actor));
     if (out.zero_velocity) {
         MEM_H(0x44, actor) = 0;
@@ -357,20 +398,39 @@ extern "C" void remaster_scale_damage(uint8_t* rdram, recomp_context* ctx) {
 
 extern "C" void remaster_enemy_pool(uint8_t* rdram, recomp_context* ctx) {
     (void)ctx;
+    const int area = MEM_BU(0, guest_at(remaster::kAreaGuest));
+    const int room = MEM_BU(0, guest_at(remaster::kEntranceGuest));
+    if (area != pool_area || room != pool_room) {
+        pool_area = area;
+        pool_room = room;
+        for (int slot = 0; slot < remaster::kEnemySlots; ++slot) {
+            seen_enemy_hp[slot] = false;
+            prev_enemy_header[slot] = 0;
+        }
+    }
     const uint32_t mask = static_cast<uint32_t>(MEM_W(0, guest_at(remaster::kEnemyLiveMask)));
     for (int slot = 0; slot < remaster::kEnemySlots; ++slot) {
         const int64_t actor = enemy_addr(slot);
         const int header = MEM_BU(0, actor);
+        const uint32_t header_word = static_cast<uint32_t>(MEM_W(0, actor));
         if (!enemy_live(mask, slot, header) || header != 0x03) {
             seen_enemy_hp[slot] = false;
+            prev_enemy_header[slot] = 0;
             continue;
         }
         int hp_now = MEM_H(0x6E, actor);
-        if (seen_enemy_hp[slot] && hp_now < prev_enemy_hp[slot]) {
+        if (!seen_enemy_hp[slot] || prev_enemy_header[slot] != header_word) {
+            prev_enemy_header[slot] = header_word;
+            prev_enemy_hp[slot] = hp_now;
+            seen_enemy_hp[slot] = true;
+            continue;
+        }
+        if (hp_now < prev_enemy_hp[slot]) {
             apply_enemy_drop(rdram, static_cast<int32_t>(actor), prev_enemy_hp[slot] - hp_now);
             hp_now = MEM_H(0x6E, actor);
         }
         prev_enemy_hp[slot] = hp_now;
+        prev_enemy_header[slot] = header_word;
         seen_enemy_hp[slot] = true;
     }
 }
@@ -509,8 +569,17 @@ extern "C" void remaster_shot_hit(uint8_t* rdram, recomp_context* ctx) {
     }
 }
 
+bool vault_door_gates(uint8_t* rdram);
+
 extern "C" void remaster_scene_reload(uint8_t* rdram, recomp_context* ctx) {
-    (void)rdram;
+    if (!remaster::addon_request_scene_reload()) {
+        return;
+    }
+    /* Same gates as a vault door: no cutscene, fade, or pause. Leave the
+     * request armed when the game is not ready to reload. */
+    if (!vault_door_gates(rdram)) {
+        return;
+    }
     if (!remaster::addon_take_scene_reload()) {
         return;
     }
@@ -679,6 +748,7 @@ extern "C" void remaster_apply_vault_door(uint8_t* rdram, recomp_context* ctx) {
      * so a later room does not inherit it. */
     if (remaster::addon_vault_door_expired() || !vault_door_gates(rdram)) {
         remaster::addon_clear_vault_door();
+        remaster::addon_note_vault_dropped();
         return;
     }
     const int64_t base = guest_at(0x802047C0u);
@@ -693,6 +763,7 @@ extern "C" void remaster_apply_vault_door(uint8_t* rdram, recomp_context* ctx) {
     MEM_B(0, guest_at(0x802047D0u)) = 2;
     MEM_B(0, guest_at(0x802047D1u)) = static_cast<int8_t>(0x15);
     MEM_B(0, guest_at(0x802047CCu)) = 2;
+    remaster::addon_note_vault_sent();
     remaster::addon_clear_vault_door();
 }
 

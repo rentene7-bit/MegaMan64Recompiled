@@ -2,6 +2,7 @@
 
 #include "addons.hpp"
 #include "recomp_ui.h"
+#include "zelda_config.h"
 #include "zelda_support.h"
 #ifdef MM64R_RESEARCH
 #include "research.hpp"
@@ -116,6 +117,9 @@ void update_addon_hud(bool game_started) {
 }
 
 void remaster_ui::on_frame(bool game_started) {
+    if (remaster::addon_take_config_dirty()) {
+        zelda64::save_config();
+    }
     update_addon_hud(game_started);
     if (!game_started) {
         title_dismissed.store(false);
