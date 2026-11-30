@@ -2,6 +2,7 @@
 #define REMASTER_DISC_INTERNAL_HPP
 
 #include "remaster.hpp"
+#include "xa_voice.hpp"
 
 #include <cstdint>
 #include <mutex>
@@ -38,6 +39,8 @@ bool read_cdda_sector(int track_index, uint32_t sector_in_track, uint8_t* dst235
 const std::vector<XaStream>& xa_streams();
 const std::vector<CddaTrack>& cdda_tracks();
 int voice_stream_index(int voice_id);
+bool lookup_override(int which, uint32_t id, uint32_t& start_lba, uint32_t& end_lba, uint8_t& channel, int& rate, bool& stereo);
+bool lookup_line(int which, uint32_t id, XaLine& line);
 std::mutex& mutex();
 void load(const std::filesystem::path& path);
 void load_secondary(const std::filesystem::path& path);

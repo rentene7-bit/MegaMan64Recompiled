@@ -99,6 +99,13 @@ bool scale_projection_matrix(void* mtx64, int scale_q8);
 WindowFit fit_window_to_display(int desired_w, int desired_h, int display_w, int display_h);
 
 bool play_voice(int id);
+/* Packed XA id from a dialogue opcode. Little-endian is the default; the
+ * N64 word's endianness still needs a play-test. Returns false, and does not
+ * stop the N64 track, when no disc or table can play the id. */
+bool play_dialogue_id(uint32_t id);
+void stop_voice();
+uint32_t voice_sectors_read();
+uint32_t voice_last_lba();
 bool play_cdda_track(int track_index);
 bool play_cdda_from(int disc_index, int track_index);
 bool voice_active();

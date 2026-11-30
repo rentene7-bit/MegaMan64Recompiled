@@ -1,7 +1,10 @@
 #include "remaster.hpp"
 #include "remaster_flags.h"
 #include "xa.hpp"
+#include "xa_voice.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -388,6 +391,143 @@ void test_presentation() {
     expect(remaster::texture_budget() == remaster::TextureBudget::Mb512, "default texture budget is 512 MB");
 }
 
+void put_u32_at(std::vector<uint8_t>& exe, size_t off, uint32_t value) {
+    put_u32_le(exe.data() + off, value);
+}
+
+void test_xa_dialogue(const std::filesystem::path& dir) {
+    expect(remaster::xa_stem("XA1806E.XA") == "XA1806", "english xa stem");
+    expect(remaster::xa_stem("XA1806J.XA;1") == "XA1806", "japanese xa stem matches");
+    expect(remaster::xa_stem("XA37S00E.XA") == "XA37S00", "stereo xa stem");
+    expect(remaster::xa_stem("VOICE.XA") == "VOICE", "a name with no language letter stays whole");
+    const remaster::XaIdParts parts = remaster::xa_unpack_id(0x10000u);
+    expect(parts.group == 0 && parts.file == 1 && parts.track == 0 && !parts.loop, "packed id fields");
+    uint8_t le_bytes[4] = {0x00, 0x00, 0x01, 0x00};
+    uint8_t be_bytes[4] = {0x00, 0x01, 0x00, 0x00};
+    expect(remaster::xa_id_from_bytes(le_bytes, false) == 0x10000u, "little-endian dialogue id");
+    expect(remaster::xa_id_from_bytes(be_bytes, true) == 0x10000u, "big-endian dialogue id");
+
+    remaster::set_disc_path("");
+    expect(!remaster::play_dialogue_id(0x10000u), "no disc does not start xa");
+    expect(!remaster::voice_active(), "no disc leaves playback idle");
+
+    constexpr uint32_t kAddr = 0x80082CD0u;
+    constexpr uint32_t kEnd = 0x80089180u;
+    const uint32_t t_size = kEnd - kAddr;
+    std::vector<uint8_t> exe(0x800u + t_size, 0);
+    std::memcpy(exe.data(), "PS-X EXE", 8);
+    put_u32_at(exe, 0x18, kAddr);
+    put_u32_at(exe, 0x1C, t_size);
+    auto ram = [&](uint32_t address) { return 0x800u + (address - kAddr); };
+    constexpr uint32_t kXaLba = 40;
+    put_u32_at(exe, ram(kAddr + 2u * 12u), kXaLba);
+    put_u32_at(exe, ram(kAddr + 2u * 12u + 4u), 3u * 2048u);
+    const uint32_t file_row = 0x80089100u;
+    const uint32_t track_row = 0x80089120u;
+    const uint32_t track_rec = 0x80089140u;
+    put_u32_at(exe, ram(0x80088F9Cu), file_row);
+    put_u32_at(exe, ram(0x80088F9Cu + 4u), file_row + 8u);
+    put_u32_at(exe, ram(0x80088EF8u), track_row);
+    put_u32_at(exe, ram(file_row), 0xFFFFFFFFu);
+    put_u32_at(exe, ram(file_row + 4u), 2u);
+    put_u32_at(exe, ram(track_row + 4u), track_rec);
+    put_u32_at(exe, ram(track_rec), (5u << 24) | 1u);
+    put_u32_at(exe, ram(track_rec + 4u), 2u);
+
+    std::vector<remaster::DiscFileInfo> infos{{"XA1806E.XA;1", kXaLba, 3u * 2048u}};
+    remaster::XaCatalog catalog;
+    expect(remaster::xa_catalog_from_exe(exe.data(), exe.size(), infos, catalog), "synthetic exe yields a catalog");
+    remaster::XaLine line;
+    expect(remaster::xa_resolve(catalog, 0x10000u, line), "id resolves");
+    expect(line.start_lba == kXaLba + 1 && line.end_lba == kXaLba + 2 && line.channel == 5, "line starts at the offset and stops at the end");
+    expect(!remaster::xa_resolve(catalog, 0x20000u, line), "a missing file is not a line");
+
+    std::filesystem::create_directories(dir);
+    const std::string boot = "BOOT = cdrom:\\MAIN.EXE;1\n";
+    const uint32_t exe_sectors = static_cast<uint32_t>((exe.size() + 2047u) / 2048u);
+    const uint32_t exe_lba = 20;
+    const uint32_t sectors = kXaLba + 3u;
+    std::vector<uint8_t> logical(sectors * 2048u, 0);
+    auto sector = [&](uint32_t index) { return logical.data() + index * 2048u; };
+    uint8_t* pvd = sector(16);
+    pvd[0] = 1;
+    std::memcpy(pvd + 1, "CD001", 5);
+    pvd[6] = 1;
+    std::memset(pvd + 40, ' ', 32);
+    std::memcpy(pvd + 40, "MEGAMAN_LEGENDS", 15);
+    put_u32_both(pvd + 80, sectors);
+    write_record(pvd + 156, 18, 2048, true, std::string(1, '\0'));
+    uint8_t* listing = sector(18);
+    listing += write_record(listing, 19, static_cast<uint32_t>(boot.size()), false, "SYSTEM.CNF;1");
+    listing += write_record(listing, exe_lba, static_cast<uint32_t>(exe.size()), false, "MAIN.EXE;1");
+    write_record(listing, kXaLba, 3u * 2048u, false, "XA1806E.XA;1");
+    std::memcpy(sector(19), boot.data(), boot.size());
+    std::memcpy(sector(exe_lba), exe.data(), exe.size());
+
+    std::vector<uint8_t> bin(logical.size() / 2048u * 2352u, 0);
+    for (uint32_t i = 0; i < sectors; i++) {
+        uint8_t submode = 0x08;
+        uint8_t coding = 0;
+        uint8_t channel = 0;
+        uint8_t nibble = 0;
+        if (i >= kXaLba && i < kXaLba + 3u) {
+            submode = 0x04;
+            coding = 0x04;
+            channel = 5;
+            nibble = (i == kXaLba + 1u) ? 0x01 : 0x07;
+            if (i == kXaLba + 1u) {
+                submode = static_cast<uint8_t>(submode | 0x01);
+            }
+        }
+        write_mode2(bin.data() + i * 2352u, logical.data() + i * 2048u, 1, channel, submode, coding);
+        if (i >= kXaLba && i < kXaLba + 3u) {
+            uint8_t* group = bin.data() + i * 2352u + 24;
+            group[4] = 0;
+            group[16] = nibble;
+        }
+    }
+    const auto bin_path = dir / "xa.bin";
+    const auto cue_path = dir / "xa.cue";
+    {
+        std::ofstream out(bin_path, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(bin.data()), static_cast<std::streamsize>(bin.size()));
+    }
+    {
+        std::ofstream cue(cue_path);
+        cue << "FILE \"xa.bin\" BINARY\n";
+        cue << "  TRACK 01 MODE2/2352\n";
+        cue << "    INDEX 01 00:00:00\n";
+    }
+    {
+        std::ofstream map(dir / "voice_map.json");
+        map << "{ \"id\": 99, \"stream\": \"XA1806\", \"channel\": 5, \"start\": 2, \"end\": 3 }\n";
+    }
+    (void)exe_sectors;
+    remaster::set_disc_path(cue_path);
+    const remaster::DiscReport& report = remaster::disc_report();
+    expect(report.loaded, "xa cue loads: " + report.summary);
+    expect(remaster::play_dialogue_id(0x10000u), "table id starts playback");
+    std::vector<float> mix(12000 * 2, 0.0f);
+    remaster::set_output_gain(1.0f);
+    remaster::mix_audio(mix.data(), 12000, 18900);
+    expect(remaster::voice_sectors_read() == 1u, "one sector is read for the line");
+    expect(remaster::voice_last_lba() == kXaLba + 1u, "playback stops before the next record");
+    float peak = 0.0f;
+    for (float sample : mix) {
+        peak = std::max(peak, std::fabs(sample));
+    }
+    expect(peak > 0.02f && peak < 0.4f, "the line's own sector is what reaches the mixer");
+    const uint32_t read_before = remaster::voice_sectors_read();
+    expect(remaster::play_dialogue_id(0x10000u), "the same line does not restart");
+    expect(remaster::voice_sectors_read() == read_before, "a second start leaves the cursor alone");
+    remaster::stop_voice();
+    expect(!remaster::voice_active(), "closing the box stops xa");
+    expect(remaster::play_dialogue_id(99u), "voice_map override plays its span");
+    remaster::mix_audio(mix.data(), 12000, 18900);
+    expect(remaster::voice_last_lba() == kXaLba + 2u, "override starts at its own offset");
+    expect(!remaster::play_dialogue_id(0x00FF0000u), "an id outside the table does not play");
+}
+
 void test_autosave(const std::filesystem::path& dir) {
     std::filesystem::create_directories(dir);
     {
@@ -410,6 +550,7 @@ int main() {
     std::filesystem::create_directories(dir);
     test_xa_and_spu();
     test_disc_and_audio(dir);
+    test_xa_dialogue(dir / "lines");
     test_chd(dir);
     test_presentation();
     test_autosave(dir / "app");

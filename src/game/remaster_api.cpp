@@ -2,6 +2,7 @@
 #include "librecomp/helpers.hpp"
 #include "recomp_ui.h"
 #include "remaster.hpp"
+#include "xa_voice.hpp"
 #ifdef MM64R_RESEARCH
 #include "research.hpp"
 #endif
@@ -219,4 +220,43 @@ extern "C" void remaster_shrink_wait_pre(uint8_t* rdram, recomp_context* ctx) {
 
 extern "C" void remaster_play_voice(uint8_t* rdram, recomp_context* ctx) {
     _return(ctx, remaster::play_voice(_arg<0, s32>(rdram, ctx)) ? 1 : 0);
+}
+
+int64_t moji_work(int32_t arg) {
+    if (arg >= 0 && arg < 5) {
+        return static_cast<int64_t>(static_cast<int32_t>(0x801D8870u + static_cast<uint32_t>(arg) * 0xC4u));
+    }
+    const uint32_t guest = static_cast<uint32_t>(arg);
+    if (guest >= 0x80000000u && guest < 0x80800000u) {
+        return static_cast<int64_t>(arg);
+    }
+    return 0;
+}
+
+extern "C" void remaster_xa_line(uint8_t* rdram, recomp_context* ctx) {
+    (void)rdram;
+    /* func_800660C0 / func_800667C4 still add 5 to +0x6C. The 4-byte id sits
+     * at the opcode pointer + 1. Little-endian is the default; big-endian
+     * decode exists for a play-test and is covered by remaster_tests. */
+    const int64_t work = moji_work(static_cast<int32_t>(ctx->r4));
+    if (work == 0) {
+        return;
+    }
+    const int32_t pointer = MEM_W(0x6C, work);
+    const uint32_t guest = static_cast<uint32_t>(pointer);
+    if (guest < 0x80000000u || guest >= 0x80800000u) {
+        return;
+    }
+    uint8_t bytes[4];
+    for (int i = 0; i < 4; i++) {
+        bytes[i] = static_cast<uint8_t>(MEM_BU(1 + i, static_cast<int64_t>(static_cast<int32_t>(pointer))));
+    }
+    const uint32_t id = remaster::xa_id_from_bytes(bytes, false);
+    remaster::play_dialogue_id(id);
+}
+
+extern "C" void remaster_xa_stop(uint8_t* rdram, recomp_context* ctx) {
+    (void)rdram;
+    (void)ctx;
+    remaster::stop_voice();
 }

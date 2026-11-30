@@ -22,6 +22,12 @@ struct Playback {
     uint8_t channel = 0;
     int rate_hz = 37800;
     bool stereo = true;
+    bool table_span = false;
+    bool loop = false;
+    uint32_t line_id = 0;
+    bool have_line = false;
+    uint32_t sectors_read = 0;
+    uint32_t last_lba = 0;
     xa::ChannelState xa_state[2];
     std::vector<int16_t> decoded;
     size_t decoded_pos = 0;
@@ -51,7 +57,11 @@ bool pull_voice_frames(Playback& play, int16_t* dst, size_t frames) {
             if (!got) {
                 break;
             }
-            if ((raw[18] & 0x01) != 0) {
+            play.sectors_read++;
+            play.last_lba = play.start_lba + play.sector - 1;
+            /* Table lines end at the track offset, not at EOR. EOR on the US
+             * disc does not mark a line, and it must not cancel another channel. */
+            if (!play.table_span && (raw[18] & 0x01) != 0) {
                 play.sector = play.sector_count;
                 break;
             }
@@ -147,8 +157,41 @@ void stop_ps1_audio() {
     reset_playback(playback);
 }
 
+bool begin_span(int source, uint32_t id, bool once, uint32_t start_lba, uint32_t end_lba, uint8_t channel, int rate, bool stereo, bool loop, bool table_span) {
+    if (end_lba <= start_lba) {
+        return false;
+    }
+    std::lock_guard play_lock(playback_mutex);
+    /* The dialogue hook must not rewind a line that already started. A later
+     * box close clears this, and a different id still starts. */
+    if (once && playback.have_line && playback.line_id == id) {
+        return true;
+    }
+    reset_playback(playback);
+    playback.voice = true;
+    playback.source = source;
+    playback.start_lba = start_lba;
+    playback.sector_count = end_lba - start_lba;
+    playback.channel = channel;
+    playback.rate_hz = rate > 0 ? rate : 18900;
+    playback.stereo = stereo;
+    playback.table_span = table_span;
+    playback.loop = loop;
+    playback.line_id = id;
+    playback.have_line = once;
+    return true;
+}
+
 bool play_voice(int id) {
     const int source = voice_disc_index();
+    uint32_t start_lba = 0;
+    uint32_t end_lba = 0;
+    uint8_t channel = 0;
+    int rate = 37800;
+    bool stereo = true;
+    if (disc::lookup_override(source, static_cast<uint32_t>(id), start_lba, end_lba, channel, rate, stereo)) {
+        return begin_span(source, static_cast<uint32_t>(id), false, start_lba, end_lba, channel, rate, stereo, false, true);
+    }
     const auto streams = disc::copy_xa(source);
     int index = id;
     if (source == 0) {
@@ -159,17 +202,42 @@ bool play_voice(int id) {
         return false;
     }
     const disc::XaStream stream = streams[static_cast<size_t>(index)];
-    std::lock_guard play_lock(playback_mutex);
+    return begin_span(source, static_cast<uint32_t>(id), false, stream.start_lba, stream.start_lba + stream.sector_count, stream.channel, stream.rate_hz, stream.stereo, false, false);
+}
+
+bool play_dialogue_id(uint32_t id) {
+    const int source = voice_disc_index();
+    uint32_t start_lba = 0;
+    uint32_t end_lba = 0;
+    uint8_t channel = 0;
+    int rate = 18900;
+    bool stereo = false;
+    if (disc::lookup_override(source, id, start_lba, end_lba, channel, rate, stereo)) {
+        return begin_span(source, id, true, start_lba, end_lba, channel, rate, stereo, false, true);
+    }
+    XaLine line;
+    if (!disc::lookup_line(source, id, line)) {
+        return false;
+    }
+    return begin_span(source, id, true, line.start_lba, line.end_lba, line.channel, line.rate_hz, line.stereo, line.loop, true);
+}
+
+void stop_voice() {
+    std::lock_guard lock(playback_mutex);
+    if (!playback.voice) {
+        return;
+    }
     reset_playback(playback);
-    playback.voice = true;
-    playback.source = source;
-    playback.stream = index;
-    playback.start_lba = stream.start_lba;
-    playback.sector_count = stream.sector_count;
-    playback.channel = stream.channel;
-    playback.rate_hz = stream.rate_hz;
-    playback.stereo = stream.stereo;
-    return true;
+}
+
+uint32_t voice_sectors_read() {
+    std::lock_guard lock(playback_mutex);
+    return playback.sectors_read;
+}
+
+uint32_t voice_last_lba() {
+    std::lock_guard lock(playback_mutex);
+    return playback.last_lba;
 }
 
 bool play_cdda_from(int disc_index, int track_index) {
