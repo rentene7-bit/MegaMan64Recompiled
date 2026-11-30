@@ -435,8 +435,25 @@ void recompui::ContextId::process_updates() {
                 continue;
             }
 
-            static std::unordered_map<uint32_t, std::string> rml_cache;
-            auto& cached = rml_cache[resource.slot_id];
+            struct RmlKey {
+                uint32_t context = 0;
+                uint32_t resource = 0;
+                const void* element = nullptr;
+                bool operator==(const RmlKey& other) const {
+                    return context == other.context && resource == other.resource && element == other.element;
+                }
+            };
+            struct RmlKeyHash {
+                size_t operator()(const RmlKey& key) const {
+                    size_t hash = std::hash<uint32_t>{}(key.context);
+                    hash ^= std::hash<uint32_t>{}(key.resource) + 0x9e3779b9u + (hash << 6) + (hash >> 2);
+                    hash ^= std::hash<const void*>{}(key.element) + 0x9e3779b9u + (hash << 6) + (hash >> 2);
+                    return hash;
+                }
+            };
+            static std::unordered_map<RmlKey, std::string, RmlKeyHash> rml_cache;
+            const RmlKey key{opened_context_id.slot_id, resource.slot_id, nullptr};
+            auto& cached = rml_cache[key];
             if (cached == text) {
                 continue;
             }
@@ -448,8 +465,27 @@ void recompui::ContextId::process_updates() {
             // Scan the current resources to find the target element.
             for (const std::unique_ptr<Style>& cur_e : opened_context->resources) {
                 if (cur_e.get() == element_ptr) {
-                    element_ptr->base->SetInnerRML(text);
-                    // We can stop after finding the element.
+                    struct RmlKey {
+                        uint32_t context = 0;
+                        const void* element = nullptr;
+                        bool operator==(const RmlKey& other) const {
+                            return context == other.context && element == other.element;
+                        }
+                    };
+                    struct RmlKeyHash {
+                        size_t operator()(const RmlKey& key) const {
+                            size_t hash = std::hash<uint32_t>{}(key.context);
+                            hash ^= std::hash<const void*>{}(key.element) + 0x9e3779b9u + (hash << 6) + (hash >> 2);
+                            return hash;
+                        }
+                    };
+                    static std::unordered_map<RmlKey, std::string, RmlKeyHash> rml_cache;
+                    const RmlKey key{opened_context_id.slot_id, element_ptr};
+                    auto& cached = rml_cache[key];
+                    if (cached != text) {
+                        cached = text;
+                        element_ptr->base->SetInnerRML(text);
+                    }
                     break;
                 }
             }

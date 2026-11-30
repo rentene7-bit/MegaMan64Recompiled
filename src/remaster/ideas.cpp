@@ -376,9 +376,9 @@ std::string audio_language_summary() {
 
 bool lock_on_move_enabled() { return true; }
 
-/* pc1: 0 is Remove, 2 is Machine Buster, and 4 and 5 change the HUD and the
- * arm. No other index has been verified, so the swap does not visit them. */
-/* 0 and 2 are always present. 4 and 5 change the HUD but ownership is not verified. */
+/* 0x80205640 holds owned weapons. 0x8000 is the buster alone and 0xBFFC was a
+ * full continue, but the bit for each equip index is not known. [ and ] do
+ * not call this. */
 constexpr int kVerifiedWeapons[] = {0, 2};
 
 int next_verified_weapon(int current, int delta) {

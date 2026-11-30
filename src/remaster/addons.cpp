@@ -32,7 +32,7 @@ constexpr Def kDefs[] = {
     {AddonId::Coolant, "Coolant Sprayer", 4000, 33000, 6},
     {AddonId::Arc, "Arc Chain", 6000, 50000, 6},
     {AddonId::Disc, "Ricochet Disc", 2500, 20000, 6},
-    {AddonId::Sentry, "Sentry Pod", 8000, 66000, 5},
+    {AddonId::Sentry, "Sentry Pod", 8000, 15000, 5},
     {AddonId::Patch, "Patch Arm", 5000, 16000, 5},
     {AddonId::Charge, "Charge Capacitor", 0, 0, 1},
     {AddonId::Pierce, "Piercing Core", 0, 0, 1},
@@ -107,6 +107,7 @@ struct State {
     bool vault_grant_grapple = false;
     bool vault_grant_parts = false;
     bool resonance_owned = false;
+    std::chrono::steady_clock::time_point vault_pay_sent_at{};
 };
 
 struct StoryFlags {
@@ -259,6 +260,8 @@ void grant_opening_junk(const AddonView& world, AddonEdit& edit) {
     const AddonId found[] = {
         AddonId::Coolant, AddonId::Disc, AddonId::Arc, AddonId::Sentry,
         AddonId::Magnet, AddonId::Decoy, AddonId::Bounce, AddonId::Overclock,
+        AddonId::Patch, AddonId::Lantern, AddonId::Dash, AddonId::WallKick,
+        AddonId::Analyzer, AddonId::Relay, AddonId::Resonance, AddonId::Mastery,
     };
     for (AddonId id : found) {
         if (!g.junk[index_of(id)]) {
@@ -342,8 +345,11 @@ AddonEdit deep_push(const AddonView& world) {
         edit.note = "The Deep Gate is still sealed.";
         return edit;
     }
+    if (!g.built[index_of(AddonId::DeepGate)]) {
+        edit.note = "The Deep Gate is not built.";
+        return edit;
+    }
     g.deep_inside = true;
-    g.built[index_of(AddonId::DeepGate)] = true;
     g.deep_floor += 1;
     g.scene_reload = true;
     const int find = 150 * g.deep_floor;
@@ -493,6 +499,9 @@ std::string addon_status_line(AddonId id) {
     std::ostringstream out;
     out << addon_name(id) << (g.built[index] ? " built" : (g.junk[index] ? " junk" : " unseen"));
     out << " lv" << g.level[index];
+    if (id == AddonId::Dash || id == AddonId::Grapple) {
+        out << " partial";
+    }
     return out.str();
 }
 
@@ -553,6 +562,7 @@ AddonEdit addon_command(AddonVerb verb, AddonId id, const AddonView& world) {
             g.built[index] = true;
             if (id == AddonId::Resonance) {
                 g.resonance_owned = true;
+                g.level[index] = 1;
             }
             if (def->build_cost == 0) {
                 edit.note = "Equipped.";
@@ -579,13 +589,12 @@ AddonEdit addon_command(AddonVerb verb, AddonId id, const AddonView& world) {
     if (verb == AddonVerb::UseGear) {
         AddonEdit edit;
         if (id == AddonId::Resonance) {
-            if (!g.built[index] && !g.resonance_owned) {
+            if (!g.built[index]) {
                 edit.note = "Resonance is not built.";
                 return edit;
             }
-            g.resonance_owned = true;
-            g.built[index] = !g.built[index];
-            edit.note = g.built[index] ? "Resonance is on." : "Resonance is off.";
+            g.level[index] = g.level[index] > 0 ? 0 : 1;
+            edit.note = g.level[index] > 0 ? "Resonance is on." : "Resonance is off.";
             return edit;
         }
         if (!g.built[index]) {
@@ -600,7 +609,7 @@ AddonEdit addon_command(AddonVerb verb, AddonId id, const AddonView& world) {
                 opened.note = "Grapple pulled the vault open.";
                 return opened;
             }
-            edit.note = "Grapple pull. The next hit yanks.";
+            edit.note = "Grapple is partial. Facing is not verified, so it does not pull you.";
             return edit;
         }
         if (id == AddonId::Decoy) {
@@ -611,7 +620,7 @@ AddonEdit addon_command(AddonVerb verb, AddonId id, const AddonView& world) {
         }
         if (id == AddonId::Dash) {
             g.dash_left = 8;
-            edit.note = "Dash uses the shot velocity halfwords for eight steps.";
+            edit.note = "Dash is partial. Facing is not verified, so it does not move you.";
             return edit;
         }
         if (id == AddonId::WallKick) {
@@ -669,7 +678,7 @@ AddonVerb special_for(AddonId id) {
     case AddonId::Sonar:
         return AddonVerb::Ping;
     case AddonId::Vaults:
-        return AddonVerb::OpenVault;
+        return AddonVerb::None;
     case AddonId::DeepGate:
         return AddonVerb::DeepPush;
     case AddonId::Fusion:
@@ -1299,7 +1308,7 @@ MoveStep addon_take_motion(int vel_x, int vel_z, bool in_shaft, int pos_x, int p
     MoveStep in;
     in.vel_x = vel_x;
     in.vel_z = vel_z;
-    in.dash_left = g.built[index_of(AddonId::Dash)] ? g.dash_left : 0;
+    in.dash_left = 0;
     in.kicked = g.kicked;
     const bool shaft = in_shaft && g.built[index_of(AddonId::WallKick)];
     MoveStep out = step_motion(in, false, g.kick_request, shaft);
@@ -1314,11 +1323,8 @@ MoveStep addon_take_motion(int vel_x, int vel_z, bool in_shaft, int pos_x, int p
     out.vel_x = contact.vel_x;
     out.vel_z = contact.vel_z;
     out.kicked = contact.kicked;
-    if (g.pull_left > 0) {
-        out.vel_x += 24;
-        g.pull_left -= 1;
-    }
-    g.dash_left = out.dash_left;
+    g.pull_left = 0;
+    g.dash_left = 0;
     g.kicked = out.kicked;
     g.kick_request = false;
     return out;
@@ -1391,6 +1397,9 @@ void addon_set_yank(bool armed) {
 
 int addon_mastery_bonus() {
     const Lock lock;
+    if (!g.built[index_of(AddonId::Mastery)]) {
+        return 0;
+    }
     int best = 0;
     for (int perk : g.mastery) {
         if (perk > best) {
@@ -1421,7 +1430,7 @@ bool addon_freeze_step() {
 
 int resonance_zoom_q8(int base) {
     const Lock lock;
-    if (!g.built[index_of(AddonId::Resonance)] || base <= 0) {
+    if (!g.built[index_of(AddonId::Resonance)] || g.level[index_of(AddonId::Resonance)] <= 0 || base <= 0) {
         return base;
     }
     int zoomed = (base * 7) / 8;
@@ -1462,6 +1471,7 @@ void addon_note_vault_sent() {
     const Lock lock;
     if (g.vault_pay_on) {
         g.vault_pay_sent = true;
+        g.vault_pay_sent_at = std::chrono::steady_clock::now();
     }
 }
 
@@ -1476,6 +1486,11 @@ AddonEdit addon_settle_vault(int area, int room) {
     const Lock lock;
     AddonEdit edit;
     if (!g.vault_pay_on || !g.vault_pay_sent) {
+        return edit;
+    }
+    if (std::chrono::steady_clock::now() - g.vault_pay_sent_at > std::chrono::seconds(3)) {
+        clear_vault_pay();
+        edit.note = "The vault warp expired.";
         return edit;
     }
     if (area == g.vault_from_area && room == g.vault_from_room) {
@@ -1510,7 +1525,8 @@ void addon_bind_story(const std::string& key) {
     if (key == g_story_key) {
         return;
     }
-    if (!g_story_key.empty()) {
+    const bool from_empty = g_story_key.empty();
+    if (!from_empty) {
         g_stories[g_story_key] = capture_story();
     }
     g_story_key = key;
@@ -1519,11 +1535,31 @@ void addon_bind_story(const std::string& key) {
         return;
     }
     const auto found = g_stories.find(key);
-    if (found == g_stories.end()) {
-        clear_story();
+    if (found != g_stories.end()) {
+        apply_story(found->second);
         return;
     }
-    apply_story(found->second);
+    if (from_empty) {
+        g_stories[key] = capture_story();
+        return;
+    }
+    clear_story();
+}
+
+std::atomic<bool> g_player_shot{false};
+
+void addon_note_player_shot() {
+    g_player_shot.store(true);
+}
+
+bool addon_take_player_shot() {
+    return g_player_shot.exchange(false);
+}
+
+bool addon_resonance_on() {
+    const Lock lock;
+    const int index = index_of(AddonId::Resonance);
+    return g.built[index] && g.level[index] > 0;
 }
 
 void addon_mark_config_dirty() {

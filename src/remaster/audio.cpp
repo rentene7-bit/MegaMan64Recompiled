@@ -51,7 +51,7 @@ bool pull_voice_frames(Playback& play, int16_t* dst, size_t frames) {
             if (!got) {
                 break;
             }
-            if ((raw[18] & 0x80) != 0) {
+            if ((raw[18] & 0x01) != 0) {
                 play.sector = play.sector_count;
                 break;
             }

@@ -272,18 +272,13 @@ RECOMP_PATCH void func_800276EC_2AEC(s32 arg0) {
                 ulx = gfxContext->ulx;
                 lrx = gfxContext->lrx + 1;
                 lry = gfxContext->lry + 1;
-                if (gfxContextIndex == 0) {
-                    uly = 0;
-                    ulx = 0;
-                    lrx = D_800A6C9A_8209A;
-                    lry = D_800A6C9C_8209C;
-                }
                 gDPSetScissor(D_801A90F0_1844F0++, G_SC_NON_INTERLACE, ulx, uly, lrx, lry);
-                if (gfxContextIndex == 0 && (s_remaster_flags & REMASTER_FLAG_WIDESCREEN) != 0) {
+                /* Keep the game's top and bottom. Widen only a full-width rect. */
+                if (gfxContextIndex == 0 && ulx == 0 && lrx >= SCREEN_WIDTH && (s_remaster_flags & REMASTER_FLAG_WIDESCREEN) != 0) {
                     float original_aspect = (float)SCREEN_WIDTH / (float)SCREEN_HEIGHT;
                     float cur_aspect = recomp_get_target_aspect_ratio(original_aspect);
                     if (cur_aspect > original_aspect + 0.02f) {
-                        gEXSetScissor(D_801A90F0_1844F0++, G_SC_NON_INTERLACE, G_EX_ORIGIN_LEFT, G_EX_ORIGIN_RIGHT, 0, 0, 0, SCREEN_HEIGHT);
+                        gEXSetScissor(D_801A90F0_1844F0++, G_SC_NON_INTERLACE, G_EX_ORIGIN_LEFT, G_EX_ORIGIN_RIGHT, 0, uly, 0, lry);
                     }
                 }
                 if ((gfxContext->hiResEnabled != 0) && (D_800A6CA0_820A0 == 0)) {
