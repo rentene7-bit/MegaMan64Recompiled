@@ -255,12 +255,17 @@ void apply_enemy_drop(uint8_t* rdram, int32_t actor, int drop) {
     hit.victim_is_player = false;
     hit.heavy = remaster::addon_heavy_pending();
     hit.chain = remaster::addon_chain_hits();
-    hit.coolant = false;
-    hit.bounce_penalty = false;
-    hit.disc = false;
+    const int current_hp = MEM_H(0x6E, actor);
+    if (current_hp <= 0) {
+        return;
+    }
+    const bool player_shot = remaster::addon_take_player_shot();
+    hit.coolant = player_shot && remaster::addon_built(remaster::AddonId::Coolant);
+    hit.bounce_penalty = player_shot && remaster::addon_built(remaster::AddonId::Bounce);
+    hit.disc = player_shot && remaster::addon_built(remaster::AddonId::Disc);
     hit.yank = remaster::addon_yank_armed();
     hit.stagger = remaster::addon_stagger_left();
-    hit.resonance = false;
+    hit.resonance = player_shot && remaster::addon_resonance_on();
     hit.mastery = remaster::addon_mastery_bonus();
     const remaster::OutgoingHitOut out = remaster::adjust_outgoing_hit(hit);
     remaster::addon_set_heavy(out.heavy_left);
@@ -268,7 +273,7 @@ void apply_enemy_drop(uint8_t* rdram, int32_t actor, int drop) {
     remaster::addon_set_stagger(out.stagger_left);
     remaster::addon_set_yank(out.yank_left);
     const int extra = out.amount - drop;
-    int next = MEM_H(0x6E, actor) - extra;
+    int next = current_hp - extra;
     if (next < 1) {
         next = 1;
     }
@@ -437,6 +442,12 @@ extern "C" void remaster_enemy_pool(uint8_t* rdram, recomp_context* ctx) {
             seen_enemy_hp[slot] = true;
             continue;
         }
+        if (hp_now <= 0) {
+            prev_enemy_hp[slot] = hp_now;
+            prev_enemy_header[slot] = header_word;
+            seen_enemy_hp[slot] = true;
+            continue;
+        }
         if (hp_now < prev_enemy_hp[slot]) {
             apply_enemy_drop(rdram, static_cast<int32_t>(actor), prev_enemy_hp[slot] - hp_now);
             hp_now = MEM_H(0x6E, actor);
@@ -519,6 +530,7 @@ extern "C" void remaster_shot_hit(uint8_t* rdram, recomp_context* ctx) {
     if (static_cast<uint32_t>(shot) < 0x80000000u || static_cast<uint32_t>(shot) >= 0x80800000u) {
         return;
     }
+    remaster::addon_note_player_shot();
     remaster::PlantTick plant;
     plant.lives = MEM_B(0x9, shot);
     plant.alive = static_cast<int>(ctx->r2);

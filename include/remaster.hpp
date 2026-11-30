@@ -58,7 +58,7 @@ struct TexturePackCandidate {
 
 void set_app_folder(const std::filesystem::path& folder);
 std::filesystem::path app_folder();
-/* Sorted names of saves/*.bin. Empty when that folder has no save. */
+/* Sorted names of the saves directory's .bin files. Empty when that folder has no save. */
 std::string save_file_identity();
 
 void set_disc_path(const std::filesystem::path& path);

@@ -90,6 +90,8 @@ int run_addon_tests() {
     addon_command(AddonVerb::OpenVault, AddonId::Vaults, world);
     addon_note_vault_sent();
     expect(addon_settle_vault(0, 3).zenny_delta == 800, "deep gate waits until the vault room loads");
+    addon_command(AddonVerb::FindJunk, AddonId::DeepGate, world);
+    addon_command(AddonVerb::Build, AddonId::DeepGate, world);
     AddonEdit floor1 = addon_command(AddonVerb::DeepPush, AddonId::DeepGate, world);
     expect(floor1.zenny_delta == 0, "deep gate does not bank on the way down");
     addon_command(AddonVerb::DeepPush, AddonId::DeepGate, world);
@@ -206,6 +208,8 @@ int run_addon_tests() {
     addon_command(AddonVerb::OpenVault, AddonId::Vaults, world);
     addon_note_vault_sent();
     addon_settle_vault(0, 3);
+    addon_command(AddonVerb::FindJunk, AddonId::DeepGate, world);
+    addon_command(AddonVerb::Build, AddonId::DeepGate, world);
     addon_command(AddonVerb::DeepPush, AddonId::DeepGate, world);
     expect(tools::deep_gate_floor() == 1, "deep gate floor is visible to the other branch");
     expect(addon_take_scene_reload(), "descending requests the scene reload");

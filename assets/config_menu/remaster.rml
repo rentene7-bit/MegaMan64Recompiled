@@ -53,17 +53,6 @@
                             <label class="config-option__tab-label" for="remaster_comfort_on">On</label>
                         </div>
                     </div>
-                    <div class="config-option" data-event-mouseover="set_cur_config_index(26)">
-                        <label class="config-option__title">Upscaled textures</label>
-                        <div class="config-option__list">
-                            <input type="radio" class="nav-vert" name="remaster_upscale" data-checked="remaster_upscale" value="Off" id="remaster_up_off"/>
-                            <label class="config-option__tab-label" for="remaster_up_off">Off</label>
-                            <input type="radio" class="nav-vert" name="remaster_upscale" data-checked="remaster_upscale" value="x2" id="remaster_up_x2"/>
-                            <label class="config-option__tab-label" for="remaster_up_x2">x2</label>
-                            <input type="radio" class="nav-vert" name="remaster_upscale" data-checked="remaster_upscale" value="x4" id="remaster_up_x4"/>
-                            <label class="config-option__tab-label" for="remaster_up_x4">x4</label>
-                        </div>
-                    </div>
                     <div class="config-option" data-event-mouseover="set_cur_config_index(28)">
                         <label class="config-option__title">Add-ons</label>
                         <label>{{addon_menu}}</label>
@@ -92,7 +81,7 @@
                         Advances fades twice as fast, 8 steps instead of 4. It does not change reverb or voices.
                     </p>
                     <p data-if="cur_config_index == 28">
-                        Previous and Next pick an add-on. Build pays zenny when the junk is recorded. Action pings, fuses, or steps the Deep Gate. Opening a sealed vault is not on this menu. Face buttons are unchanged.
+                        Previous and Next pick an add-on. Build pays zenny when the junk is recorded. Action pings, fuses, or steps a built Deep Gate. Choosing Vaults and pressing Action does not open one. Grapple can still request a marked vault, and the zenny waits until that room loads.
                     </p>
                 </div>
             </div>

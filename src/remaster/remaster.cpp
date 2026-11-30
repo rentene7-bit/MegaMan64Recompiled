@@ -21,6 +21,9 @@ namespace remaster {
 namespace {
 
 std::filesystem::path g_app_folder;
+std::string g_save_identity;
+std::chrono::steady_clock::time_point g_save_identity_at{};
+bool g_save_identity_ready = false;
 std::atomic<int> g_draw_distance{static_cast<int>(DrawDistance::Off)};
 std::atomic<int> g_texture_budget{static_cast<int>(TextureBudget::Mb512)};
 std::atomic<bool> g_ps1_music{false};
@@ -98,6 +101,10 @@ std::filesystem::path app_folder() {
 }
 
 std::string save_file_identity() {
+    const auto now = std::chrono::steady_clock::now();
+    if (g_save_identity_ready && now - g_save_identity_at < std::chrono::seconds(3)) {
+        return g_save_identity;
+    }
     namespace fs = std::filesystem;
     const fs::path dir = app_folder() / "saves";
     std::error_code ec;
@@ -117,16 +124,18 @@ std::string save_file_identity() {
             names.push_back(it->path().filename().string());
         }
     }
-    if (names.empty()) {
-        return {};
-    }
-    std::sort(names.begin(), names.end());
     std::string key;
-    for (const std::string& name : names) {
-        key.append(name);
-        key.push_back('|');
+    if (!names.empty()) {
+        std::sort(names.begin(), names.end());
+        for (const std::string& name : names) {
+            key.append(name);
+            key.push_back('|');
+        }
     }
-    return key;
+    g_save_identity = key;
+    g_save_identity_at = now;
+    g_save_identity_ready = true;
+    return g_save_identity;
 }
 
 void set_disc_path(const std::filesystem::path& path) {
@@ -604,6 +613,7 @@ void tick_autosave() {
         return;
     }
     g_last_autosave = now;
+    g_save_identity_ready = false;
     std::error_code ec;
     std::vector<std::filesystem::path> saves;
     auto consider = [&](const std::filesystem::path& path) {
