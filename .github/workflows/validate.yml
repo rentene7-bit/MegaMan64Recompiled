@@ -28,10 +28,10 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.ref }}
       - name: Install compiler
-        run: sudo apt-get update && sudo apt-get install -y ninja-build cmake clang g++
+        run: sudo apt-get update && sudo apt-get install -y ninja-build cmake g++
       - name: Build and run remaster_tests
         run: |
-          cmake -DMM64R_REMASTER_TESTS_ONLY=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang -G Ninja -S . -B cmake-build-tests
+          cmake -DMM64R_REMASTER_TESTS_ONLY=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++ -DCMAKE_C_COMPILER=gcc -G Ninja -S . -B cmake-build-tests
           cmake --build cmake-build-tests --target remaster_tests -j "$(nproc)"
           ./cmake-build-tests/remaster_tests
   build-linux:
@@ -446,8 +446,12 @@ jobs:
           # x64 dxc-macos loads @rpath/zlib.net/v1/lib/libz.dylib. CMake adds the
           # Xcode SDK to DYLD_LIBRARY_PATH, and that SDK only has a .tbd, so dyld
           # aborts. The first search path is dxc/lib/x64 plus the leaf name.
+          # /usr/lib/libz.dylib is only a dyld shared-cache entry on macOS 15.
+          if [ ! -e /usr/local/opt/zlib/lib/libz.dylib ] && [ ! -e /opt/homebrew/opt/zlib/lib/libz.dylib ]; then
+            brew install zlib
+          fi
           src=""
-          for candidate in /usr/lib/libz.dylib /usr/lib/libz.1.dylib; do
+          for candidate in /usr/local/opt/zlib/lib/libz.dylib /opt/homebrew/opt/zlib/lib/libz.dylib /opt/local/lib/libz.dylib /usr/lib/libz.dylib /usr/lib/libz.1.dylib; do
             if [ -e "$candidate" ]; then
               src="$candidate"
               break

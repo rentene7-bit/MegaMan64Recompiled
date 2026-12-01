@@ -272,9 +272,12 @@ void remember_player(uint8_t* rdram, int32_t player) {
             hp = 1;
         }
         MEM_H(0x6E, victim_actor) = static_cast<int16_t>(hp);
-        prev_enemy_hp[victim.slot] = hp;
-        prev_enemy_header[victim.slot] = victim.header;
-        seen_enemy_hp[victim.slot] = true;
+        if (victim.slot >= 0 && victim.slot < remaster::kEnemySlots) {
+            remaster::guest::PoolState& pool = remaster::guest::game_pool();
+            pool.prev_hp[victim.slot] = hp;
+            pool.prev_header[victim.slot] = victim.header;
+            pool.seen[victim.slot] = true;
+        }
         remaster::addon_note_enemy_hp(hp);
     }
     const int delta = remaster::take_weapon_cycle_delta();
