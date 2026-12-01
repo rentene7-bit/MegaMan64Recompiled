@@ -332,6 +332,27 @@ func = "func_8006331C_3E71C"
 before_vram = 0x800633AC
 text = "remaster_shrink_wait(rdram, ctx);"
 
+# Opcode 0x8F (table 0x800B07BC, index opcode-0x84). func_80062338 reads the
+# next 4 bytes little-endian at 0x80062364 and passes that word to func_80036B1C.
+# 0xD7 (func_800660C0) and 0xDD (func_800667C4) are other slots: they add 5 to
+# +0x6C and do not load an id. The dispatcher jalr's one slot, so they do not
+# run for this opcode.
+[[patches.hook]]
+func = "func_80062338_3D738"
+before_vram = 0x80062338
+text = "remaster_xa_line(rdram, ctx);"
+
+# Closing a dialogue box stops the XA line. Text-speed hooks are unchanged.
+[[patches.hook]]
+func = "func_80061724_3CB24"
+before_vram = 0x80061724
+text = "remaster_xa_stop(rdram, ctx);"
+
+[[patches.hook]]
+func = "func_80061798_3CB98"
+before_vram = 0x80061798
+text = "remaster_xa_stop(rdram, ctx);"
+
 #Disable texture LOD
 [[patches.instruction]]
 func = "func_8003912C_1452C"

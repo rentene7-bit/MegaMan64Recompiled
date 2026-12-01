@@ -713,6 +713,8 @@ int main(int argc, char** argv) {
     REGISTER_FUNC(remaster_set_cutscene_active);
     REGISTER_FUNC(remaster_consume_cutscene_skip);
     REGISTER_FUNC(remaster_play_voice);
+    REGISTER_FUNC(remaster_xa_line);
+    REGISTER_FUNC(remaster_xa_stop);
     REGISTER_FUNC(remaster_text_pointer);
     REGISTER_FUNC(remaster_shrink_wait);
     REGISTER_FUNC(remaster_shrink_wait_pre);

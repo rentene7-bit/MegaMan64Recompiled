@@ -14,6 +14,8 @@ void remaster_scale_projection(uint8_t* rdram, recomp_context* ctx);
 void remaster_set_cutscene_active(uint8_t* rdram, recomp_context* ctx);
 void remaster_consume_cutscene_skip(uint8_t* rdram, recomp_context* ctx);
 void remaster_play_voice(uint8_t* rdram, recomp_context* ctx);
+void remaster_xa_line(uint8_t* rdram, recomp_context* ctx);
+void remaster_xa_stop(uint8_t* rdram, recomp_context* ctx);
 void remaster_text_pointer(uint8_t* rdram, recomp_context* ctx);
 void remaster_shrink_wait(uint8_t* rdram, recomp_context* ctx);
 void remaster_shrink_wait_pre(uint8_t* rdram, recomp_context* ctx);
