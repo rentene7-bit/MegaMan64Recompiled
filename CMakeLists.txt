@@ -519,6 +519,7 @@ add_executable(remaster_tests
     ${CMAKE_SOURCE_DIR}/src/remaster/audio.cpp
     ${CMAKE_SOURCE_DIR}/src/remaster/upscale.cpp
     ${CMAKE_SOURCE_DIR}/src/remaster/addons.cpp
+    ${CMAKE_SOURCE_DIR}/src/remaster/addons_b.cpp
     ${CMAKE_SOURCE_DIR}/src/remaster/tests/addons_tests.cpp
 )
 target_include_directories(remaster_tests PRIVATE ${CMAKE_SOURCE_DIR}/include ${CMAKE_SOURCE_DIR}/src/remaster)
