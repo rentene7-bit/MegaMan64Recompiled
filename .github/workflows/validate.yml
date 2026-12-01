@@ -365,14 +365,12 @@ jobs:
           path: |
             MegaMan64Recompiled.pdb
   build-macos:
-    # macos-14 was retired on 2026-11-02. macos-15 is arm64, and those runners
-    # are not being acquired ("capacity constraints"), so the job never starts.
-    # macos-15-intel is acquired, but the vendored x64 dxc-macos aborts because
-    # @rpath/zlib.net/v1/lib/libz.dylib is not shipped beside it. The job stays
-    # visible and does not fail the workflow.
-    continue-on-error: true
+    # macos-14 was retired on 2026-11-02. macos-15 is arm64 and those runners
+    # are not acquired, so this job uses macos-15-intel. fail-fast is off so a
+    # Release failure does not cancel Debug before the runner starts.
     runs-on: macos-15-intel
     strategy:
+      fail-fast: false
       matrix:
         type: [ Debug, Release ]
     name: macos (x64, ${{ matrix.type }})
@@ -427,6 +425,25 @@ jobs:
         run: |
           ./N64Recomp us.rev1.toml
           ./RSPRecomp aspMain.us.rev1.toml
+      - name: Give dxc a real libz
+        run: |
+          # x64 dxc-macos loads @rpath/zlib.net/v1/lib/libz.dylib. CMake adds the
+          # Xcode SDK to DYLD_LIBRARY_PATH, and that SDK only has a .tbd, so dyld
+          # aborts. The first search path is dxc/lib/x64 plus the leaf name.
+          src=""
+          for candidate in /usr/lib/libz.dylib /usr/lib/libz.1.dylib; do
+            if [ -e "$candidate" ]; then
+              src="$candidate"
+              break
+            fi
+          done
+          if [ -z "$src" ]; then
+            echo "macOS libz was not found" >&2
+            exit 1
+          fi
+          ln -sfn "$src" lib/rt64/src/contrib/dxc/lib/x64/libz.dylib
+          mkdir -p lib/rt64/src/zlib.net/v1/lib
+          ln -sfn "$src" lib/rt64/src/zlib.net/v1/lib/libz.dylib
       - name: Build MegaMan64Recomp
         run: |-
           # enable ccache
