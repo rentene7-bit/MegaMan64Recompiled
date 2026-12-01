@@ -255,10 +255,19 @@ struct MoveStep {
 };
 
 MoveStep step_motion(MoveStep in, bool want_dash, bool want_kick, bool in_shaft);
-/* False: the player hook is func_80069A64's entry, before old is saved and
- * before the state handler assigns spd. A speed or position write there is
- * overwritten or becomes the collision baseline. */
+/* The move wrapper func_8006FC34 is after spd is loaded and before Obj_pos_set.
+ * A boost applied to its arguments is what the collision sweep sees. */
 bool player_speed_commit_safe();
+
+/* Added local step is clamped to ±cap on each axis. cap 0x18 is under the
+ * 0x20 body margin the fall check uses, so one injection cannot cross a thin wall. */
+struct LocalBoost {
+    int add_x = 0;
+    int add_z = 0;
+    int sound_id = 0;
+};
+void cap_local_boost(int x, int z, int add_x, int add_z, int cap, int& out_x, int& out_z);
+LocalBoost take_local_boost(bool allowed);
 
 struct WallTouch {
     int vel_x = 0;

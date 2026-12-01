@@ -39,6 +39,36 @@ int64_t guest_at(uint32_t address) {
 void nudge_pickups(uint8_t* rdram, int32_t player);
 void note_lock_on(uint8_t* rdram);
 
+/* func_8002A2F8 is Sound_call: it appends mode 0, the id, and two args to the
+ * queue at 0x802102A0 while the cursor at 0x801ADC8C is below 0x80210480. */
+void play_game_se(uint8_t* rdram, uint32_t id, int32_t arg1, int32_t arg2) {
+    recomp_func_t* play = get_function(static_cast<int32_t>(0x8002A2F8u));
+    if (play == nullptr) {
+        return;
+    }
+    recomp_context scratch{};
+    scratch.r4 = id;
+    scratch.r5 = static_cast<gpr>(static_cast<int64_t>(arg1));
+    scratch.r6 = static_cast<gpr>(static_cast<int64_t>(arg2));
+    play(rdram, &scratch);
+}
+
+bool control_blocked(uint8_t* rdram, int32_t player) {
+    if (recompui::is_context_capturing_input() || remaster::cutscene_active()) {
+        return true;
+    }
+    if (guest_ram(player) && (MEM_BU(0xBD, player) & 0x60) != 0) {
+        return true;
+    }
+    for (int slot = 0; slot < 5; ++slot) {
+        const int64_t work = static_cast<int64_t>(static_cast<int32_t>(0x801D8870u + static_cast<uint32_t>(slot) * 0xC4u));
+        if (MEM_W(0, work) != 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool read_flag(uint8_t* rdram, int id) {
     const int64_t at = guest_at(remaster::kFlagBase + static_cast<uint32_t>(id >> 3));
     const uint8_t mask = static_cast<uint8_t>(0x80u >> (id & 7));
@@ -208,16 +238,7 @@ void remember_player(uint8_t* rdram, int32_t player) {
         remaster::addon_note_enemy_hp(hp);
     }
     const int delta = remaster::take_weapon_cycle_delta();
-    bool text_open = false;
-    for (int slot = 0; slot < 5; ++slot) {
-        const int64_t work = static_cast<int64_t>(static_cast<int32_t>(0x801D8870u + static_cast<uint32_t>(slot) * 0xC4u));
-        if (MEM_W(0, work) != 0) {
-            text_open = true;
-            break;
-        }
-    }
-    const bool scene_pad = (MEM_BU(0xBD, player) & 0x60) != 0;
-    if (delta != 0 && remaster::weapon_switch_allowed(recompui::is_context_capturing_input(), remaster::cutscene_active(), scene_pad, text_open)) {
+    if (delta != 0 && !control_blocked(rdram, player)) {
         const uint16_t owned = MEM_HU(0, static_cast<int64_t>(static_cast<int32_t>(0x80205640u)));
         const int current = MEM_BU(0x170, player);
         const int next = remaster::next_owned_special(owned, current, delta);
@@ -229,6 +250,8 @@ void remember_player(uint8_t* rdram, int32_t player) {
             MEM_BU(0x170, player) = static_cast<uint8_t>(right_no);
             MEM_BU(0x172, player) = static_cast<uint8_t>(tbl_sel);
             MEM_BU(0x44F, player) = static_cast<uint8_t>(carry);
+            /* Menu confirm. sub_scrn.c plays Sound_call(SE_DECISION, 1, 0) and SE_DECISION is 0x82. */
+            play_game_se(rdram, 0x82u, 1, 0);
         }
     }
     remaster::note_equipped_weapon(MEM_BU(0x170, player));
@@ -387,6 +410,34 @@ extern "C" void remaster_note_player(uint8_t* rdram, recomp_context* ctx) {
 
 extern "C" void remaster_note_player_ctx(uint8_t* rdram, recomp_context* ctx) {
     remember_player(rdram, static_cast<int32_t>(ctx->r4));
+}
+
+/* func_8006FC34 loads yaw at +0x56 and the turn offset at +0x116, subtracts,
+ * calls the position integrator, then restores the yaw. Its arguments are the
+ * local step already copied from spd. Adding to them happens before that
+ * integrator, and Obj_map_push_out still compares the result with old. */
+extern "C" void remaster_player_motion(uint8_t* rdram, recomp_context* ctx) {
+    const int32_t object = static_cast<int32_t>(ctx->r4);
+    if (static_cast<uint32_t>(object) != 0x802049B0u) {
+        return;
+    }
+    const bool allowed = !control_blocked(rdram, object);
+    const remaster::LocalBoost boost = remaster::take_local_boost(allowed);
+    if (boost.add_x == 0 && boost.add_z == 0) {
+        return;
+    }
+    const int x = static_cast<int>(static_cast<int16_t>(ctx->r5));
+    const int z = static_cast<int>(static_cast<int16_t>(ctx->r7));
+    int next_x = x;
+    int next_z = z;
+    remaster::cap_local_boost(x, z, boost.add_x, boost.add_z, 0x18, next_x, next_z);
+    ctx->r5 = static_cast<gpr>(static_cast<int64_t>(static_cast<int16_t>(next_x)));
+    ctx->r7 = static_cast<gpr>(static_cast<int64_t>(static_cast<int16_t>(next_z)));
+    MEM_H(0x44, object) = static_cast<int16_t>(next_x);
+    MEM_H(0x48, object) = static_cast<int16_t>(next_z);
+    if (boost.sound_id != 0) {
+        play_game_se(rdram, static_cast<uint32_t>(boost.sound_id), 0, 0);
+    }
 }
 
 extern "C" void remaster_scale_damage(uint8_t* rdram, recomp_context* ctx) {

@@ -718,6 +718,7 @@ int main(int argc, char** argv) {
     REGISTER_FUNC(remaster_shrink_wait_pre);
     REGISTER_FUNC(remaster_note_player);
     REGISTER_FUNC(remaster_note_player_ctx);
+    REGISTER_FUNC(remaster_player_motion);
     REGISTER_FUNC(remaster_scale_damage);
     REGISTER_FUNC(remaster_enemy_pool);
     REGISTER_FUNC(remaster_retarget_player);
