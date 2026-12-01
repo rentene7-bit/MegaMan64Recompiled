@@ -233,6 +233,14 @@ func = "func_80069A64_44E64"
 before_vram = 0x80069A64
 text = "remaster_note_player_ctx(rdram, ctx); remaster_addons_on_player(rdram, ctx);"
 
+# Move wrapper. a0 is the object, a1/a3 are the local step already loaded from
+# spd. It subtracts +0x116 from yaw +0x56, integrates position, then restores
+# the yaw. Only the player object at 0x802049B0 is boosted.
+[[patches.hook]]
+func = "func_8006FC34_4B034"
+before_vram = 0x8006FC34
+text = "remaster_player_motion(rdram, ctx);"
+
 # Enemy list update. HP diffs here are the hits the player-only hurt function never sees.
 [[patches.hook]]
 func = "func_8004BFB0_273B0"

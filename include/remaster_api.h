@@ -19,6 +19,7 @@ void remaster_shrink_wait(uint8_t* rdram, recomp_context* ctx);
 void remaster_shrink_wait_pre(uint8_t* rdram, recomp_context* ctx);
 void remaster_note_player(uint8_t* rdram, recomp_context* ctx);
 void remaster_note_player_ctx(uint8_t* rdram, recomp_context* ctx);
+void remaster_player_motion(uint8_t* rdram, recomp_context* ctx);
 void remaster_scale_damage(uint8_t* rdram, recomp_context* ctx);
 void remaster_enemy_pool(uint8_t* rdram, recomp_context* ctx);
 void remaster_retarget_player(uint8_t* rdram, recomp_context* ctx);

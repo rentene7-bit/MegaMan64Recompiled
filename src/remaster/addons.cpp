@@ -499,9 +499,6 @@ std::string addon_status_line(AddonId id) {
     std::ostringstream out;
     out << addon_name(id) << (g.built[index] ? " built" : (g.junk[index] ? " junk" : " unseen"));
     out << " lv" << g.level[index];
-    if (id == AddonId::Dash || id == AddonId::Grapple) {
-        out << " partial";
-    }
     return out.str();
 }
 
@@ -609,7 +606,7 @@ AddonEdit addon_command(AddonVerb verb, AddonId id, const AddonView& world) {
                 opened.note = "Grapple pulled the vault open.";
                 return opened;
             }
-            edit.note = "Grapple is partial. Forward speed is player+0x44, rotated by the yaw at +0x56, then collided against old. The player hook runs before that, so it does not pull you.";
+            edit.note = "Grapple adds local forward speed at the move wrapper. The jet start sound is 0x9F.";
             return edit;
         }
         if (id == AddonId::Decoy) {
@@ -620,7 +617,7 @@ AddonEdit addon_command(AddonVerb verb, AddonId id, const AddonView& world) {
         }
         if (id == AddonId::Dash) {
             g.dash_left = 8;
-            edit.note = "Dash is partial. Forward speed is player+0x44, rotated by the yaw at +0x56, then collided against old. The player hook runs before that, so it does not move you.";
+            edit.note = "Dash adds local forward speed at the move wrapper. The boost sound is 0x8C.";
             return edit;
         }
         if (id == AddonId::WallKick) {
@@ -1018,7 +1015,63 @@ int fusion_part_byte(int slot_a, int slot_b) {
 }
 
 bool player_speed_commit_safe() {
-    return false;
+    return true;
+}
+
+void cap_local_boost(int x, int z, int add_x, int add_z, int cap, int& out_x, int& out_z) {
+    if (cap < 0) {
+        cap = 0;
+    }
+    auto clamp = [cap](int value) {
+        if (value > cap) {
+            return cap;
+        }
+        if (value < -cap) {
+            return -cap;
+        }
+        return value;
+    };
+    long next_x = static_cast<long>(x) + clamp(add_x);
+    long next_z = static_cast<long>(z) + clamp(add_z);
+    if (next_x > 32767) {
+        next_x = 32767;
+    }
+    if (next_x < -32768) {
+        next_x = -32768;
+    }
+    if (next_z > 32767) {
+        next_z = 32767;
+    }
+    if (next_z < -32768) {
+        next_z = -32768;
+    }
+    out_x = static_cast<int>(next_x);
+    out_z = static_cast<int>(next_z);
+}
+
+LocalBoost take_local_boost(bool allowed) {
+    const Lock lock;
+    LocalBoost out;
+    if (!allowed) {
+        return out;
+    }
+    /* 0x18 is under the 0x20 margin the player fall check keeps around the body. */
+    constexpr int kStep = 0x18;
+    if (g.dash_left > 0) {
+        if (g.dash_left == 8) {
+            out.sound_id = 0x8C;
+        }
+        out.add_x += kStep;
+        g.dash_left -= 1;
+    }
+    if (g.pull_left > 0) {
+        if (out.sound_id == 0 && g.pull_left == 6) {
+            out.sound_id = 0x9F;
+        }
+        out.add_x += kStep;
+        g.pull_left -= 1;
+    }
+    return out;
 }
 
 MoveStep step_motion(MoveStep in, bool want_dash, bool want_kick, bool in_shaft) {
@@ -1299,11 +1352,8 @@ std::string addon_menu_line() {
 
 MoveStep addon_take_motion(int vel_x, int vel_z, bool in_shaft, int pos_x, int pos_z) {
     const Lock lock;
-    /* spd.vx (+0x44) is local forward. Obj_pos_set rotates it by ang.vy
-     * (+0x56), and Obj_map_push_out then collides pos against old. This hook
-     * is the entry of func_80069A64, before old is saved and before the
-     * state handler assigns spd, so the dash and grapple counts are cleared
-     * instead of written. */
+    /* Dash and grapple are applied later, at func_8006FC34, after this tick
+     * has copied pos into old. This entry hook only handles the wall kick. */
     if (g.have_pos && (pos_x != g.last_x || pos_z != g.last_z)) {
         g.kicked = false;
     }
@@ -1329,8 +1379,6 @@ MoveStep addon_take_motion(int vel_x, int vel_z, bool in_shaft, int pos_x, int p
     out.vel_x = contact.vel_x;
     out.vel_z = contact.vel_z;
     out.kicked = contact.kicked;
-    g.pull_left = 0;
-    g.dash_left = 0;
     g.kicked = out.kicked;
     g.kick_request = false;
     return out;
