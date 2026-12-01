@@ -22,8 +22,11 @@
 #include <Windows.h>
 #endif
 
+#include "ultramodern/ultramodern.hpp"
+
 #include <algorithm>
 #include <atomic>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -484,6 +487,10 @@ void log_line(const std::string& line) {
 }
 
 void on_vi() {
+    if (quit_requested()) {
+        ultramodern::quit();
+        return;
+    }
     ensure_loaded();
     g_frame++;
     if (!g_script.active()) {

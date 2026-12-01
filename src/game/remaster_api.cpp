@@ -2,7 +2,9 @@
 #include "librecomp/helpers.hpp"
 #include "recomp_ui.h"
 #include "remaster.hpp"
+#include "remaster_addons.hpp"
 #include "addons.hpp"
+#include "addon_tools.hpp"
 #include "zelda_config.h"
 #ifdef MM64R_RESEARCH
 #include "research.hpp"
@@ -10,9 +12,14 @@
 
 #include <atomic>
 #include <cstring>
+#include <mutex>
 #include <string>
 
 namespace {
+
+#ifndef MM64R_ADDON_B_EXPERIMENTS
+#define MM64R_ADDON_B_EXPERIMENTS 0
+#endif
 
 std::atomic<int32_t> g_player_guest{0};
 int prev_enemy_hp[remaster::kEnemySlots] = {};
@@ -452,7 +459,12 @@ extern "C" void remaster_scale_damage(uint8_t* rdram, recomp_context* ctx) {
     if (!is_player) {
         return;
     }
-    int scaled = remaster::scale_damage_amount(true, true, amount);
+    int adjusted = amount;
+    {
+        std::lock_guard<std::recursive_mutex> lock(remaster::addons::state_mutex());
+        adjusted = remaster::addons::on_hurt(victim, true, amount);
+    }
+    int scaled = remaster::scale_damage_amount(true, true, adjusted);
     if (amount > 0 && scaled > amount) {
         scaled = amount;
     }
@@ -667,6 +679,343 @@ extern "C" void remaster_scene_reload(uint8_t* rdram, recomp_context* ctx) {
     ctx->r2 = ctx->r16 + 1;
 }
 
+namespace {
+
+bool addon_flag_set(uint8_t* rdram, int id) {
+    const uint32_t addr = remaster::addons::kFlagGuest + static_cast<uint32_t>(id >> 3);
+    const uint8_t mask = static_cast<uint8_t>(0x80u >> (id & 7));
+    return (MEM_BU(0, guest_at(addr)) & mask) != 0;
+}
+
+void place_enemy(uint8_t* rdram, int slot, int x, int y, int z) {
+    if (slot < 0 || slot >= remaster::addons::kEnemySlots) return;
+    const uint32_t actor = remaster::addons::kEnemyPool + static_cast<uint32_t>(slot) * remaster::addons::kEnemyStride;
+    const int64_t guest = guest_at(actor);
+    MEM_W(remaster::addons::kActorPosX, guest) = x;
+    MEM_W(remaster::addons::kActorPosY, guest) = y;
+    MEM_W(remaster::addons::kActorPosZ, guest) = z;
+    /* Integer copy documented beside the 16.16 position. */
+    MEM_H(remaster::addons::kActorIntX, guest) = static_cast<int16_t>(x >> 16);
+    MEM_H(remaster::addons::kActorIntY, guest) = static_cast<int16_t>(y >> 16);
+    MEM_H(remaster::addons::kActorIntZ, guest) = static_cast<int16_t>(z >> 16);
+}
+
+int64_t enemy_guest(int slot) {
+    return guest_at(remaster::addons::kEnemyPool + static_cast<uint32_t>(slot) * remaster::addons::kEnemyStride);
+}
+
+#if MM64R_ADDON_B_EXPERIMENTS
+void set_enemy_live(uint8_t* rdram, int slot, bool on) {
+    const uint32_t bit = 0x80000000u >> slot;
+    const int64_t at = guest_at(remaster::addons::kEnemyLiveMask);
+    uint32_t mask = static_cast<uint32_t>(MEM_W(0, at));
+    mask = on ? (mask | bit) : (mask & ~bit);
+    MEM_W(0, at) = static_cast<int32_t>(mask);
+}
+
+constexpr int kSlotWords = static_cast<int>(remaster::addons::kEnemyStride / 4u);
+
+int free_enemy_slot(uint8_t* rdram) {
+    const uint32_t mask = static_cast<uint32_t>(MEM_W(0, guest_at(remaster::addons::kEnemyLiveMask)));
+    for (int i = 0; i < remaster::addons::kEnemySlots; i++) {
+        if ((mask & (0x80000000u >> i)) == 0) return i;
+    }
+    return -1;
+}
+#endif
+
+/* Nearest class-0x03 fighter within 1536 units of the chest. */
+int room_fighter_near(uint8_t* rdram, int x, int y, int z) {
+    const int64_t limit = static_cast<int64_t>(1536) << 16;
+    const int64_t limit2 = limit * limit;
+    const uint32_t mask = static_cast<uint32_t>(MEM_W(0, guest_at(remaster::addons::kEnemyLiveMask)));
+    int best = -1;
+    int64_t best2 = 0;
+    for (int slot = 0; slot < remaster::addons::kEnemySlots; slot++) {
+        if (!remaster::addons::enemy_live(mask, slot)) continue;
+        const int64_t actor = enemy_guest(slot);
+        const uint32_t header = static_cast<uint32_t>(MEM_W(0, actor));
+        if (!remaster::addons::actor_header_dispatches(header)) continue;
+        if (MEM_H(0x6E, actor) <= 0) continue;
+        const int64_t dx = static_cast<int64_t>(MEM_W(remaster::addons::kActorPosX, actor)) - x;
+        const int64_t dy = static_cast<int64_t>(MEM_W(remaster::addons::kActorPosY, actor)) - y;
+        const int64_t dz = static_cast<int64_t>(MEM_W(remaster::addons::kActorPosZ, actor)) - z;
+        const int64_t dist2 = dx * dx + dy * dy + dz * dz;
+        if (dist2 > limit2) continue;
+        if (best < 0 || dist2 < best2) {
+            best = slot;
+            best2 = dist2;
+        }
+    }
+    return best;
+}
+
+/* A class-0x03 slot the current room is already updating. */
+int room_fighter_source(uint8_t* rdram) {
+    const uint32_t mask = static_cast<uint32_t>(MEM_W(0, guest_at(remaster::addons::kEnemyLiveMask)));
+    for (int slot = 0; slot < remaster::addons::kEnemySlots; slot++) {
+        if (!remaster::addons::enemy_live(mask, slot)) continue;
+        const uint32_t header = static_cast<uint32_t>(MEM_W(0, enemy_guest(slot)));
+        if (!remaster::addons::actor_header_dispatches(header)) continue;
+        if (MEM_H(0x6E, enemy_guest(slot)) > 0) return slot;
+    }
+    return -1;
+}
+
+/* Duplicate that slot, then set the live bit. A blank or class-1 slot is never
+ * marked live. func_8004EEAC's header 00200000 has no update function. */
+#if MM64R_ADDON_B_EXPERIMENTS
+int duplicate_room_fighter(uint8_t* rdram) {
+    const int src = room_fighter_source(rdram);
+    const int dst = free_enemy_slot(rdram);
+    if (src < 0 || dst < 0 || src == dst) return -1;
+    const uint32_t src_base = remaster::addons::kEnemyPool + static_cast<uint32_t>(src) * remaster::addons::kEnemyStride;
+    const uint32_t dst_base = remaster::addons::kEnemyPool + static_cast<uint32_t>(dst) * remaster::addons::kEnemyStride;
+    const int64_t from = enemy_guest(src);
+    const int64_t actor = enemy_guest(dst);
+    for (int i = 0; i < kSlotWords; i++) {
+        uint32_t word = static_cast<uint32_t>(MEM_W(i * 4, from));
+        if (word >= src_base && word < src_base + remaster::addons::kEnemyStride) {
+            word = dst_base + (word - src_base);
+        }
+        MEM_W(i * 4, actor) = static_cast<int32_t>(word);
+    }
+    const uint32_t header = static_cast<uint32_t>(MEM_W(0, actor));
+    if (!remaster::addons::actor_header_dispatches(header)) {
+        for (int i = 0; i < kSlotWords; i++) MEM_W(i * 4, actor) = 0;
+        return -1;
+    }
+    set_enemy_live(rdram, dst, true);
+    return dst;
+}
+#endif
+
+uint32_t fighters_now(uint8_t* rdram) {
+    const uint32_t raw = static_cast<uint32_t>(MEM_W(0, guest_at(remaster::addons::kEnemyLiveMask)));
+    int hp[remaster::addons::kEnemySlots];
+    int type[remaster::addons::kEnemySlots];
+    for (int slot = 0; slot < remaster::addons::kEnemySlots; slot++) {
+        hp[slot] = 0;
+        type[slot] = 0;
+        if (!remaster::addons::enemy_live(raw, slot)) continue;
+        hp[slot] = MEM_H(0x6E, enemy_guest(slot));
+        type[slot] = MEM_BU(0, enemy_guest(slot));
+    }
+    return remaster::addons::fighter_slots(raw, hp, type, remaster::addons::kEnemySlots);
+}
+
+struct ActorTag {
+    int slot = -1;
+    uint32_t header = 0;
+    int area = -1;
+    int room = -1;
+    bool raised = false;
+};
+
+ActorTag g_mimic_tag;
+
+void drop_tag(ActorTag& tag) { tag = {}; }
+
+void refresh_tag(uint8_t* rdram, ActorTag& tag, int area, int room) {
+    if (tag.slot < 0) return;
+    if (tag.area != area || tag.room != room) {
+        drop_tag(tag);
+        return;
+    }
+    const uint32_t mask = static_cast<uint32_t>(MEM_W(0, guest_at(remaster::addons::kEnemyLiveMask)));
+    if (!remaster::addons::enemy_live(mask, tag.slot)) {
+        drop_tag(tag);
+        return;
+    }
+    const uint32_t header = static_cast<uint32_t>(MEM_W(0, enemy_guest(tag.slot)));
+    const int cls = static_cast<int>((header >> 24) & 0xffu);
+    if (cls != remaster::addons::kSlotClassFighter || header != tag.header) drop_tag(tag);
+}
+
+bool move_room_fighter(uint8_t* rdram, ActorTag& tag, int area, int room, int x, int y, int z, int extra_hp) {
+    refresh_tag(rdram, tag, area, room);
+    if (tag.raised && tag.slot >= 0) return true;
+    const int slot = room_fighter_near(rdram, x, y, z);
+    if (slot < 0) return false;
+    const uint32_t header = static_cast<uint32_t>(MEM_W(0, enemy_guest(slot)));
+    place_enemy(rdram, slot, x, y, z);
+    if (!tag.raised) {
+        int hp = MEM_H(0x6E, enemy_guest(slot)) + extra_hp;
+        if (hp > 32767) hp = 32767;
+        MEM_H(0x6E, enemy_guest(slot)) = static_cast<int16_t>(hp);
+    }
+    tag.slot = slot;
+    tag.header = header;
+    tag.area = area;
+    tag.room = room;
+    tag.raised = true;
+    return true;
+}
+
+void addon_flag_raise(uint8_t* rdram, int id) {
+    if (id < remaster::addons::kFlagLo || id > remaster::addons::kFlagHi) {
+        return;
+    }
+    const uint32_t addr = remaster::addons::kFlagGuest + static_cast<uint32_t>(id >> 3);
+    const uint8_t mask = static_cast<uint8_t>(0x80u >> (id & 7));
+    const int64_t guest = guest_at(addr);
+    MEM_BU(0, guest) = static_cast<uint8_t>(MEM_BU(0, guest) | mask);
+}
+
+} // namespace
+
+void sync_built_tools() {
+    const remaster::tools::ToolHooks built = remaster::tools::tool_hooks();
+    remaster::addons::note_built_tools(built.sonar, built.grapple, built.coolant, built.fusion);
+}
+
+int enemy_slot_of(int32_t actor) {
+    const uint32_t addr = static_cast<uint32_t>(actor);
+    const uint32_t pool = remaster::addons::kEnemyPool;
+    const uint32_t stride = remaster::addons::kEnemyStride;
+    if (addr < pool) return -1;
+    const uint32_t off = addr - pool;
+    if (stride == 0 || off / stride >= static_cast<uint32_t>(remaster::addons::kEnemySlots) || off % stride != 0) return -1;
+    return static_cast<int>(off / stride);
+}
+
+extern "C" void remaster_addons_on_player(uint8_t* rdram, recomp_context* ctx) {
+    (void)ctx;
+    std::lock_guard<std::recursive_mutex> lock(remaster::addons::state_mutex());
+    remaster::addons::bind_save_key(remaster::save_file_identity());
+    static uint64_t raised_sig = 0;
+    static bool drop_tint = false;
+    if (remaster::addons::take_flag_adopt()) {
+        drop_tint = true;
+        for (int id = remaster::addons::kFlagLo; id <= remaster::addons::kFlagHi; ++id) {
+            if (addon_flag_set(rdram, id)) remaster::addons::adopt_saved_flag(id, true);
+        }
+        raised_sig = remaster::addons::current_flags().signature;
+    }
+    const int area = MEM_BU(0, guest_at(0x801BC438));
+    const int entrance = MEM_BU(0, guest_at(0x801BC439));
+    const int zenny = static_cast<uint16_t>(MEM_H(0, guest_at(0x801BC406)));
+    const int frames = static_cast<uint16_t>(MEM_H(0, guest_at(0x801BC3F6)));
+    remaster::addons::note_zenny(zenny);
+
+    remaster::addons::NeighborView bits;
+    bits.grapple = addon_flag_set(rdram, remaster::addons::kNeighborGrapple);
+    bits.sonar = addon_flag_set(rdram, remaster::addons::kNeighborSonar);
+    bits.coolant = addon_flag_set(rdram, remaster::addons::kNeighborCoolant);
+    bits.fusion = addon_flag_set(rdram, remaster::addons::kNeighborFusion);
+    bits.deep_gate = addon_flag_set(rdram, remaster::addons::kNeighborDeepGate);
+    int marks = 0;
+    for (int slot = 0; slot < 8; slot++) {
+        if (addon_flag_set(rdram, remaster::addons::kNeighborSonarMark + slot)) {
+            marks++;
+        }
+    }
+    bits.sonar_marks = marks;
+    sync_built_tools();
+    remaster::addons::note_neighbor(bits);
+    remaster::addons::note_underwater(area, entrance, bits.coolant || remaster::addons::tool_hooks().coolant);
+    remaster::addons::on_world(area, entrance, frames);
+
+    const int32_t player = static_cast<int32_t>(remaster::addons::kPlayerGuest);
+    const int px = MEM_W(remaster::addons::kActorPosX, player);
+    const int py = MEM_W(remaster::addons::kActorPosY, player);
+    const int pz = MEM_W(remaster::addons::kActorPosZ, player);
+    /* Just-pressed, held, and released action words. Not player+0x7C. */
+    const auto pressed = static_cast<uint16_t>(MEM_H(0, guest_at(remaster::addons::kPlayerPressedGuest)));
+    const auto held = static_cast<uint16_t>(MEM_H(0, guest_at(remaster::addons::kPlayerHeldGuest)));
+    const auto released = static_cast<uint16_t>(MEM_H(0, guest_at(remaster::addons::kPlayerReleasedGuest)));
+    remaster::addons::update_cast(remaster::addons::player_at_shore(area, entrance, px, py, pz), pressed, held, released, 1.0 / 60.0);
+
+    remaster::addons::EnemyMove moves[remaster::addons::kEnemySlots];
+    const uint32_t fought = fighters_now(rdram);
+    const int move_count = remaster::addons::take_mirror_plan(fought, moves, remaster::addons::kEnemySlots);
+    for (int i = 0; i < move_count; i++) {
+        place_enemy(rdram, moves[i].slot, moves[i].x, moves[i].y, moves[i].z);
+    }
+    if (g_mimic_tag.slot >= 0) {
+        const int slot = g_mimic_tag.slot;
+        const uint32_t mask = static_cast<uint32_t>(MEM_W(0, guest_at(remaster::addons::kEnemyLiveMask)));
+        const bool live = remaster::addons::enemy_live(mask, slot);
+        const uint32_t header = live ? static_cast<uint32_t>(MEM_W(0, enemy_guest(slot))) : 0;
+        const int hp = live ? MEM_H(0x6E, enemy_guest(slot)) : 1;
+        if (live && header == g_mimic_tag.header && hp <= 0) {
+            remaster::addons::note_mimic_kill();
+            drop_tag(g_mimic_tag);
+        } else {
+            const int before = g_mimic_tag.slot;
+            refresh_tag(rdram, g_mimic_tag, area, entrance);
+            if (before >= 0 && g_mimic_tag.slot < 0) remaster::addons::note_mimic_alive(false);
+        }
+    }
+#if MM64R_ADDON_B_EXPERIMENTS
+    if ((pressed & remaster::addons::kFireButton) != 0 && g_mimic_tag.slot >= 0) {
+        int hp = MEM_H(0x6E, enemy_guest(g_mimic_tag.slot));
+        if (hp > 8) MEM_H(0x6E, enemy_guest(g_mimic_tag.slot)) = static_cast<int16_t>(hp - 8);
+    }
+#else
+    (void)pressed;
+#endif
+    const int settled = remaster::addons::settle_zenny(zenny);
+    if (settled != zenny) {
+        MEM_H(0, guest_at(0x801BC406)) = static_cast<int16_t>(static_cast<uint16_t>(settled));
+    }
+
+    const remaster::addons::FlagSpan span = remaster::addons::current_flags();
+    if (span.signature != raised_sig) {
+        for (int i = 0; i < span.count; i++) addon_flag_raise(rdram, span.ids[i]);
+        raised_sig = span.signature;
+    }
+
+    /* GfxContext at 0x802047F0, bgPrimRed/Green/Blue at +0xA4.
+     * The overlay fades back to the colour the game had, not to black. */
+    struct TintHold {
+        bool have_base = false;
+        bool covered = false;
+        int base_r = 0;
+        int base_g = 0;
+        int base_b = 0;
+        int shown_r = 0;
+        int shown_g = 0;
+        int shown_b = 0;
+    };
+    static TintHold tint_hold;
+    if (drop_tint) {
+        tint_hold = {};
+        drop_tint = false;
+    }
+    const remaster::addons::RgbTint tint = remaster::addons::scene_tint(!remaster::cutscene_active());
+    auto step = [](int cur, int goal) {
+        if (cur < goal) return std::min(goal, cur + 24);
+        if (cur > goal) return std::max(goal, cur - 24);
+        return cur;
+    };
+    if (tint.active) {
+        if (!tint_hold.have_base) {
+            tint_hold.base_r = MEM_BU(0, guest_at(0x80204894));
+            tint_hold.base_g = MEM_BU(0, guest_at(0x80204895));
+            tint_hold.base_b = MEM_BU(0, guest_at(0x80204896));
+            tint_hold.have_base = true;
+        }
+        tint_hold.shown_r = tint.r;
+        tint_hold.shown_g = tint.g;
+        tint_hold.shown_b = tint.b;
+        tint_hold.covered = true;
+    } else if (tint_hold.covered && tint_hold.have_base) {
+        tint_hold.shown_r = step(tint_hold.shown_r, tint_hold.base_r);
+        tint_hold.shown_g = step(tint_hold.shown_g, tint_hold.base_g);
+        tint_hold.shown_b = step(tint_hold.shown_b, tint_hold.base_b);
+        if (tint_hold.shown_r == tint_hold.base_r && tint_hold.shown_g == tint_hold.base_g && tint_hold.shown_b == tint_hold.base_b) {
+            tint_hold.covered = false;
+            tint_hold.have_base = false;
+        }
+    }
+    if (tint_hold.covered) {
+        MEM_BU(0, guest_at(0x80204894)) = static_cast<uint8_t>(tint_hold.shown_r);
+        MEM_BU(0, guest_at(0x80204895)) = static_cast<uint8_t>(tint_hold.shown_g);
+        MEM_BU(0, guest_at(0x80204896)) = static_cast<uint8_t>(tint_hold.shown_b);
+    }
+}
+
 extern "C" void remaster_note_boss_bar(uint8_t* rdram, recomp_context* ctx) {
     const int32_t bar = static_cast<int32_t>(ctx->r4);
     if (!guest_ram(bar)) {
@@ -676,12 +1025,74 @@ extern "C" void remaster_note_boss_bar(uint8_t* rdram, recomp_context* ctx) {
     if (!guest_ram(actor)) {
         return;
     }
-    const int hp = MEM_H(0x6E, actor);
+    int hp = MEM_H(0x6E, actor);
+    const int slot = enemy_slot_of(actor);
+    const uint32_t header = static_cast<uint32_t>(MEM_W(0, actor));
+    {
+        std::lock_guard<std::recursive_mutex> lock(remaster::addons::state_mutex());
+        if (remaster::addons::custodian_buff_due(actor, hp, slot, header)) {
+            int floor = remaster::addons::deep_gate_floor();
+            if (floor < 10 || (floor % 10) != 0) floor = 10;
+            const int buffed = remaster::addons::buff_existing_boss(hp, floor);
+            if (buffed != hp) {
+                hp = buffed;
+                MEM_H(0x6E, actor) = static_cast<int16_t>(hp);
+            }
+            remaster::addons::note_custodian_buff(actor, slot, header);
+        }
+    }
     int id = static_cast<int>((static_cast<uint32_t>(actor) >> 4) & 0x7fffu);
     if (id == 0) {
         id = 1;
     }
     remaster::note_actor_hp(id, hp);
+}
+
+extern "C" void remaster_scale_move(uint8_t* rdram, recomp_context* ctx) {
+    const int32_t mover = static_cast<int32_t>(ctx->r4);
+    const int32_t player = g_player_guest.load();
+    if (mover != player && static_cast<uint32_t>(mover) != remaster::addons::kPlayerGuest) return;
+    const int area = MEM_BU(0, guest_at(0x801BC438));
+    const int room = MEM_BU(0, guest_at(0x801BC439));
+    std::lock_guard<std::recursive_mutex> lock(remaster::addons::state_mutex());
+    const bool gear = addon_flag_set(rdram, remaster::addons::kNeighborCoolant) || remaster::addons::tool_hooks().coolant;
+    ctx->r5 = static_cast<gpr>(static_cast<int64_t>(remaster::addons::scale_axis(area, room, gear, static_cast<int32_t>(ctx->r5))));
+    ctx->r6 = static_cast<gpr>(static_cast<int64_t>(remaster::addons::scale_axis(area, room, gear, static_cast<int32_t>(ctx->r6))));
+    ctx->r7 = static_cast<gpr>(static_cast<int64_t>(remaster::addons::scale_axis(area, room, gear, static_cast<int32_t>(ctx->r7))));
+}
+
+extern "C" void remaster_chest_reward(uint8_t* rdram, recomp_context* ctx) {
+    std::lock_guard<std::recursive_mutex> lock(remaster::addons::state_mutex());
+    sync_built_tools();
+    const int32_t regs[2] = {static_cast<int32_t>(ctx->r16), static_cast<int32_t>(ctx->r17)};
+    int32_t chest = 0;
+    int chest_id = -1;
+    for (int32_t ptr : regs) {
+        if (!guest_ram(ptr)) continue;
+        if (MEM_BU(0, ptr) != remaster::addons::kChestClass) continue;
+        const int id = static_cast<int>(static_cast<int8_t>(MEM_BU(0xC, ptr)));
+        const int area = MEM_BU(0, guest_at(0x801BC438));
+        const int room = MEM_BU(0, guest_at(0x801BC439));
+        const remaster::addons::ChestResult result = remaster::addons::consider_chest(id, area, room);
+        if (!result.fight) continue;
+        chest = ptr;
+        chest_id = id;
+        break;
+    }
+    if (!guest_ram(chest) || chest_id < 0) return;
+    if (remaster::addons::chest_site(chest_id) == nullptr) return;
+    if (remaster::addons::mimic_reward_is_key_item()) return;
+    const int area = MEM_BU(0, guest_at(0x801BC438));
+    const int room = MEM_BU(0, guest_at(0x801BC439));
+    const int x = MEM_W(remaster::addons::kActorPosX, chest);
+    const int y = MEM_W(remaster::addons::kActorPosY, chest);
+    const int z = MEM_W(remaster::addons::kActorPosZ, chest);
+    const bool local = room_fighter_near(rdram, x, y, z) >= 0;
+    if (remaster::addons::mimic_grants_reward(local)) return;
+    if (!move_room_fighter(rdram, g_mimic_tag, area, room, x, y, z, 40)) return;
+    /* Leave r5/r6 alone. 0x44B is not a key item, and its contents are not in
+     * this tree, so the chest function pays the original reward. */
+    remaster::addons::note_mimic_placed(g_mimic_tag.slot);
 }
 
 extern "C" void remaster_patch_flags(uint8_t* rdram, recomp_context* ctx) {
