@@ -252,16 +252,14 @@ func = "func_8006331C_3E71C"
 before_vram = 0x800633AC
 text = "remaster_shrink_wait(rdram, ctx);"
 
-# PS1 moji XA stubs. They still advance +0x6C by 5. The id is the next 4 bytes.
-# Endianness of that word is unverified; playback decodes it little-endian.
+# Opcode 0x8F (table 0x800B07BC, index opcode-0x84). func_80062338 reads the
+# next 4 bytes little-endian at 0x80062364 and passes that word to func_80036B1C.
+# 0xD7 (func_800660C0) and 0xDD (func_800667C4) are other slots: they add 5 to
+# +0x6C and do not load an id. The dispatcher jalr's one slot, so they do not
+# run for this opcode.
 [[patches.hook]]
-func = "func_800660C0_414C0"
-before_vram = 0x800660C0
-text = "remaster_xa_line(rdram, ctx);"
-
-[[patches.hook]]
-func = "func_800667C4_41BC4"
-before_vram = 0x800667C4
+func = "func_80062338_3D738"
+before_vram = 0x80062338
 text = "remaster_xa_line(rdram, ctx);"
 
 # Closing a dialogue box stops the XA line. Text-speed hooks are unchanged.

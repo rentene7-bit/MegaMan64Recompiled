@@ -407,6 +407,11 @@ void test_xa_dialogue(const std::filesystem::path& dir) {
     uint8_t be_bytes[4] = {0x00, 0x01, 0x00, 0x00};
     expect(remaster::xa_id_from_bytes(le_bytes, false) == 0x10000u, "little-endian dialogue id");
     expect(remaster::xa_id_from_bytes(be_bytes, true) == 0x10000u, "big-endian dialogue id");
+    uint8_t voice_bytes[4] = {0x78, 0x56, 0x34, 0x12};
+    expect(remaster::kDialogueVoiceOpcode == 0x8F, "the voice opcode is 0x8F");
+    expect(!remaster::kDialogueVoiceIdBigEndian, "the voice id default is little-endian");
+    expect(remaster::xa_id_from_bytes(voice_bytes, remaster::kDialogueVoiceIdBigEndian) == 0x12345678u,
+        "opcode 0x8F assembles the id like get_le32");
     uint32_t parsed_id = 1;
     expect(remaster::xa_parse_id(" 0x64 ", parsed_id) && parsed_id == 100u, "hex voice id");
     expect(!remaster::xa_parse_id("nope", parsed_id), "a bad voice id is rejected");

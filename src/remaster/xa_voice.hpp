@@ -54,9 +54,11 @@ struct XaCatalog {
     std::vector<File> groups[4];
 };
 
-/* big_endian selects the N64 word layout. The PS1 tables themselves are
- * little-endian. LE is what dialogue playback uses until a play-test says
- * otherwise. */
+/* big_endian selects a byte-swapped layout. Dialogue playback passes
+ * kDialogueVoiceIdBigEndian: the opcode assembles the word little-endian. */
+constexpr bool kDialogueVoiceIdBigEndian = false;
+/* Moji opcode whose handler reads the voice id. One slot in 0x800B07BC. */
+constexpr uint8_t kDialogueVoiceOpcode = 0x8F;
 uint32_t xa_id_from_bytes(const uint8_t bytes[4], bool big_endian);
 XaIdParts xa_unpack_id(uint32_t id);
 std::string xa_stem(const std::string& filename);
