@@ -31,7 +31,7 @@ std::atomic<bool> g_seamless{false};
 std::atomic<int> g_upscale{0};
 std::mutex g_rom_mutex;
 std::atomic<int> g_weapon{0};
-std::atomic<int> g_weapon_write{-1};
+std::atomic<int> g_weapon_delta{0};
 std::atomic<bool> g_wheel{false};
 std::atomic<bool> g_photo{false};
 std::atomic<bool> g_loading{false};
@@ -376,49 +376,87 @@ std::string audio_language_summary() {
 
 bool lock_on_move_enabled() { return true; }
 
-/* 0x80205640 holds owned weapons. 0x8000 is the buster alone and 0xBFFC was a
- * full continue, but the bit for each equip index is not known. [ and ] do
- * not call this. */
-constexpr int kVerifiedWeapons[] = {0, 2};
-
-int next_verified_weapon(int current, int delta) {
-    if (delta >= 0) {
-        for (int value : kVerifiedWeapons) {
-            if (value > current) {
-                return value;
-            }
-        }
-        return kVerifiedWeapons[0];
+/* 0x80205640 is the two scene-flag bytes for flags 0x4C0..0x4CF. The PS1
+ * menu owns weapon index N when Sce_flag_test(N + 0x4C0) is set, and that
+ * test is bit (7 - (flag & 7)) of byte flag>>3, MSB first. Packed as a
+ * big-endian halfword, index N is bit (15 - N). 0x8000 is only index 0,
+ * the always-on buster flag. 0xBFFC is index 0 plus specials 2..13. Index 1
+ * is the Mega Buster and is not a special. */
+bool special_weapon_owned(uint16_t owned, int index) {
+    if (index < 2 || index > 13) {
+        return false;
     }
-    for (int i = static_cast<int>(sizeof(kVerifiedWeapons) / sizeof(kVerifiedWeapons[0])) - 1; i >= 0; i--) {
-        if (kVerifiedWeapons[i] < current) {
-            return kVerifiedWeapons[i];
-        }
-    }
-    return kVerifiedWeapons[sizeof(kVerifiedWeapons) / sizeof(kVerifiedWeapons[0]) - 1];
+    return (owned & static_cast<uint16_t>(0x8000u >> index)) != 0;
 }
 
-void cycle_weapon(int delta) {
-    const int next = next_verified_weapon(g_weapon.load(), delta);
-    g_weapon.store(next);
-    g_weapon_write.store(next);
+int next_owned_special(uint16_t owned, int current, int delta) {
+    if (delta == 0) {
+        return -1;
+    }
+    const int dir = delta > 0 ? 1 : -1;
+    int start = current;
+    if (start < 2 || start > 13) {
+        start = dir > 0 ? 1 : 14;
+    }
+    for (int step = 1; step <= 12; ++step) {
+        int index = start + dir * step;
+        while (index > 13) {
+            index -= 12;
+        }
+        while (index < 2) {
+            index += 12;
+        }
+        if (index != current && special_weapon_owned(owned, index)) {
+            return index;
+        }
+    }
+    return -1;
 }
+
+bool weapon_switch_allowed(bool ui_menu, bool cutscene, bool scene_pad, bool text_open) {
+    return !ui_menu && !cutscene && !scene_pad && !text_open;
+}
+
+void weapon_equip_fields(int index, int& right_no, int& tbl_sel, int& carry) {
+    right_no = index;
+    tbl_sel = index;
+    carry = index > 0 ? 1 : 0;
+}
+
+void request_weapon_cycle(int delta) {
+    if (delta == 0) {
+        return;
+    }
+    g_weapon_delta.store(delta > 0 ? 1 : -1);
+}
+
+int take_weapon_cycle_delta() {
+    return g_weapon_delta.exchange(0);
+}
+
 int weapon_slot() { return g_weapon.load(); }
 void note_equipped_weapon(int value) {
     if (value >= 0 && value <= 255) {
         g_weapon.store(value);
     }
 }
-int take_equipped_weapon_write() {
-    return g_weapon_write.exchange(-1);
-}
 const char* equipped_weapon_name(int value) {
     switch (value) {
     case 0: return "None";
+    case 1: return "Mega Buster";
     case 2: return "Machine Buster";
-    case 4: return "4";
-    case 5: return "5";
-    default: return "Unverified";
+    case 3: return "Powered Buster";
+    case 4: return "Drill Arm";
+    case 5: return "Grenade Arm";
+    case 6: return "Spread Buster";
+    case 7: return "Vacuum Arm";
+    case 8: return "Active Buster";
+    case 9: return "Blade Arm";
+    case 10: return "Grand Grenade";
+    case 11: return "Splash Mine";
+    case 12: return "Shield Arm";
+    case 13: return "Shining Laser";
+    default: return "Unknown";
     }
 }
 bool weapon_wheel_open() { return g_wheel.load(); }

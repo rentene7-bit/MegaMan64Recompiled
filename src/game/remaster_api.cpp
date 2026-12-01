@@ -30,15 +30,31 @@ void remember_player(uint8_t* rdram, int32_t player) {
     g_scaled_hit = false;
     const int hp = MEM_H(0x6E, player);
     remaster::note_actor_hp(0, hp);
-    /* Absolute address confirmed on pc1. 0 is Remove, 2 is Machine Buster. */
-    const int64_t equipped_at = static_cast<int64_t>(static_cast<int32_t>(0x80204B20));
-    const int pending = remaster::take_equipped_weapon_write();
-    if (pending >= 0 && pending <= 255) {
-        MEM_BU(0, equipped_at) = static_cast<uint8_t>(pending);
-        const int64_t mirror = static_cast<int64_t>(static_cast<int32_t>(0x80204DFF));
-        MEM_BU(0, mirror) = static_cast<uint8_t>(pending);
+    const int delta = remaster::take_weapon_cycle_delta();
+    bool text_open = false;
+    for (int slot = 0; slot < 5; ++slot) {
+        const int64_t work = static_cast<int64_t>(static_cast<int32_t>(0x801D8870u + static_cast<uint32_t>(slot) * 0xC4u));
+        if (MEM_W(0, work) != 0) {
+            text_open = true;
+            break;
+        }
     }
-    remaster::note_equipped_weapon(MEM_BU(0, equipped_at));
+    const bool scene_pad = (MEM_BU(0xBD, player) & 0x60) != 0;
+    if (delta != 0 && remaster::weapon_switch_allowed(recompui::is_context_capturing_input(), remaster::cutscene_active(), scene_pad, text_open)) {
+        const uint16_t owned = MEM_HU(0, static_cast<int64_t>(static_cast<int32_t>(0x80205640u)));
+        const int current = MEM_BU(0x170, player);
+        const int next = remaster::next_owned_special(owned, current, delta);
+        if (next >= 2) {
+            int right_no = 0;
+            int tbl_sel = 0;
+            int carry = 0;
+            remaster::weapon_equip_fields(next, right_no, tbl_sel, carry);
+            MEM_BU(0x170, player) = static_cast<uint8_t>(right_no);
+            MEM_BU(0x172, player) = static_cast<uint8_t>(tbl_sel);
+            MEM_BU(0x44F, player) = static_cast<uint8_t>(carry);
+        }
+    }
+    remaster::note_equipped_weapon(MEM_BU(0x170, player));
 }
 
 } // namespace
