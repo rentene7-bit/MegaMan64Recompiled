@@ -428,10 +428,17 @@ jobs:
       - name: Give dxc a real libz
         run: |
           # x64 dxc-macos loads @rpath/zlib.net/v1/lib/libz.dylib. CMake adds the
-          # Xcode SDK to DYLD_LIBRARY_PATH, and that SDK only has a .tbd, so dyld
-          # aborts. The first search path is dxc/lib/x64 plus the leaf name.
+          # Xcode SDK to DYLD_LIBRARY_PATH, and that SDK only has a .tbd. /usr/lib
+          # is the dyld cache, not a file. Homebrew zlib is a real dylib.
+          brew install zlib
           src=""
-          for candidate in /usr/lib/libz.dylib /usr/lib/libz.1.dylib; do
+          for candidate in \
+            "$(brew --prefix zlib)/lib/libz.dylib" \
+            "$(brew --prefix zlib)/lib/libz.1.dylib" \
+            /opt/local/lib/libz.dylib \
+            /usr/lib/libz.dylib \
+            /usr/lib/libz.1.dylib
+          do
             if [ -e "$candidate" ]; then
               src="$candidate"
               break
@@ -441,6 +448,7 @@ jobs:
             echo "macOS libz was not found" >&2
             exit 1
           fi
+          echo "using $src"
           ln -sfn "$src" lib/rt64/src/contrib/dxc/lib/x64/libz.dylib
           mkdir -p lib/rt64/src/zlib.net/v1/lib
           ln -sfn "$src" lib/rt64/src/zlib.net/v1/lib/libz.dylib
