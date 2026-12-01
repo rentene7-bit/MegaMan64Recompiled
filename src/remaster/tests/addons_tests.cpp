@@ -191,6 +191,9 @@ int run_addon_tests() {
     MoveStep move;
     move = step_motion(move, true, false, false);
     expect(move.vel_x == 12 && move.dash_left == 7, "dash adds the existing velocity step");
+    expect(!player_speed_commit_safe(), "the player hook cannot commit speed without clipping");
+    MoveStep held = addon_take_motion(40, 0, false, 10, 20);
+    expect(held.vel_x == 40 && held.dash_left == 0, "the entry hook leaves the game's forward speed alone");
     MoveStep kick;
     kick = step_motion(kick, false, true, true);
     expect(kick.vel_z == 12 && kick.kicked, "wall kick only fires in a shaft");

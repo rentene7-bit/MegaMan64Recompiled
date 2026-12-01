@@ -201,10 +201,17 @@ std::string audio_language_summary();
 int voice_disc_index();
 
 bool lock_on_move_enabled();
-void cycle_weapon(int delta);
+/* Owned-weapon halfword at 0x80205640. Index 2..13 are the specials. */
+bool special_weapon_owned(uint16_t owned, int index);
+/* Next owned special in that direction, or -1 when none is owned. */
+int next_owned_special(uint16_t owned, int current, int delta);
+bool weapon_switch_allowed(bool ui_menu, bool cutscene, bool scene_pad, bool text_open);
+/* Menu fields: weapon_right_no (+0x170), tbl_sel (+0x172), carry flag (+0x44F). */
+void weapon_equip_fields(int index, int& right_no, int& tbl_sel, int& carry);
+void request_weapon_cycle(int delta);
+int take_weapon_cycle_delta();
 int weapon_slot();
 void note_equipped_weapon(int value);
-int take_equipped_weapon_write();
 const char* equipped_weapon_name(int value);
 bool weapon_wheel_open();
 void set_weapon_wheel_open(bool open);
