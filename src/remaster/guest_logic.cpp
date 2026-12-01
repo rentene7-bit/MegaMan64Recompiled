@@ -1,5 +1,6 @@
 #include "remaster_guest.hpp"
 
+#include "addon_feedback.hpp"
 #include "addons.hpp"
 #include "remaster_addons.hpp"
 
@@ -73,9 +74,14 @@ void apply_enemy_drop(GuestMem& mem, uint32_t actor, int drop) {
         mem.write_s16(actor + 0x48, 0);
         if (hit.coolant) {
             remaster::addon_start_freeze();
+            remaster::addon_feedback(static_cast<int>(remaster::AddonId::Coolant), remaster::kSeStop, "Coolant froze the target.");
         }
     }
+    if (hit.mastery > 0 && out.amount > drop) {
+        remaster::addon_feedback(static_cast<int>(remaster::AddonId::Mastery), remaster::kSeShot, "Weapon mastery hit.");
+    }
     if (out.knockback != 0) {
+        remaster::addon_feedback(static_cast<int>(remaster::AddonId::Resonance), remaster::kSeStop, "Resonance knockback.");
         int vel = mem.read_s16(actor + 0x48) + out.knockback;
         if (vel > 32767) {
             vel = 32767;
@@ -328,14 +334,24 @@ void tick_enemy_pool(GuestMem& mem, PoolState& state) {
             continue;
         }
         if (hp_now <= 0) {
+            if (state.prev_hp[slot] > 0) {
+                remaster::addons::note_fighter_defeated(state.prev_hp[slot]);
+            }
             state.prev_hp[slot] = hp_now;
             state.prev_header[slot] = header_word;
             state.seen[slot] = true;
             continue;
         }
         if (hp_now < state.prev_hp[slot]) {
-            apply_enemy_drop(mem, actor, state.prev_hp[slot] - hp_now);
+            const int dropped = state.prev_hp[slot] - hp_now;
+            apply_enemy_drop(mem, actor, dropped);
             hp_now = mem.read_s16(actor + kActorHp);
+            const remaster::addons::EliteApply elite = remaster::addons::apply_elite_hit(area, state.prev_hp[slot], dropped);
+            if (elite.used && elite.blocked) {
+                mem.write_s16(actor + kActorHp, static_cast<int16_t>(state.prev_hp[slot]));
+                hp_now = state.prev_hp[slot];
+            }
+            remaster::addons::note_range_score_hit(mem.read_u8(remaster::kPlayerGuest + 0x170), dropped);
         }
         state.prev_hp[slot] = hp_now;
         state.prev_header[slot] = header_word;
@@ -448,6 +464,7 @@ BossBarHit buff_boss_bar(GuestMem& mem, int32_t bar) {
             mem.write_s16(actor + kActorHp, static_cast<int16_t>(hp));
         }
         remaster::addons::note_custodian_buff(static_cast<int>(actor_signed), slot, header);
+        remaster::addon_feedback(30, remaster::kSeAlert, "The Custodian reinforced the boss.");
     }
     hit.ok = true;
     hit.hp = hp;

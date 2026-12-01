@@ -1,4 +1,5 @@
 #include "addons.hpp"
+#include "addon_feedback.hpp"
 #include "addon_tools.hpp"
 #include "remaster.hpp"
 
@@ -264,10 +265,17 @@ void grant_opening_junk(const AddonView& world, AddonEdit& edit) {
         AddonId::Patch, AddonId::Lantern, AddonId::Dash, AddonId::WallKick,
         AddonId::Analyzer, AddonId::Relay, AddonId::Resonance, AddonId::Mastery,
     };
+    bool fresh_junk = false;
     for (AddonId id : found) {
         if (!g.junk[index_of(id)]) {
             g.junk[index_of(id)] = true;
+            fresh_junk = true;
         }
+    }
+    if (edit.note.find("speaker") != std::string::npos) {
+        addon_feedback(static_cast<int>(AddonId::Sonar), kSeItem, "Found a cracked speaker cone and a sonar diaphragm.");
+    } else if (fresh_junk) {
+        addon_feedback(static_cast<int>(AddonId::Patch), kSeItem, "Field junk recorded.");
     }
 }
 
@@ -288,6 +296,7 @@ AddonEdit ping(const AddonView& world) {
     g.stagger_left = 3;
     edit.note = "Sonar marked a sealed vault.";
     note_flag(edit, kAddonFlagOrigin + 0x80 + slot);
+    addon_feedback(static_cast<int>(AddonId::Sonar), kSePing, "Sonar marked a sealed vault.");
     return edit;
 }
 
@@ -336,6 +345,7 @@ AddonEdit open_vault(const AddonView& world) {
     g.vault_grant_parts = slot == 1;
     addon_queue_vault_door(door);
     edit.note = "Waiting on the vault door.";
+    addon_feedback(static_cast<int>(AddonId::Vaults), kSeDoor, "Vault door opening.");
     return edit;
 }
 
@@ -357,6 +367,7 @@ AddonEdit deep_push(const AddonView& world) {
     g.deep_unbanked += find;
     edit.note = "Deep Gate floor reached. Unbanked loot is not safe yet.";
     note_flag(edit, kAddonFlagOrigin + 0xA0);
+    addon_feedback(static_cast<int>(AddonId::DeepGate), kSeDoor, "Deep Gate floor reached.");
     return edit;
 }
 
@@ -371,6 +382,7 @@ AddonEdit deep_extract() {
     g.deep_unbanked = 0;
     g.deep_inside = false;
     edit.note = "Extracted from the Deep Gate. Loot banked.";
+    addon_feedback(static_cast<int>(AddonId::DeepGate), kSeZenny, "Extracted from the Deep Gate. Loot banked.");
     return edit;
 }
 
@@ -397,6 +409,7 @@ AddonEdit fuse(const AddonView& world) {
     edit.write_fusion = true;
     edit.note = "Roll fused a hybrid. It does not beat a top single part.";
     note_flag(edit, kAddonFlagOrigin + 13);
+    addon_feedback(static_cast<int>(AddonId::Fusion), kSePart, "Roll fused a hybrid part.");
     return edit;
 }
 
@@ -413,6 +426,7 @@ void on_hurt(const AddonView& world, AddonEdit& edit) {
         g.deep_unbanked = 0;
         g.deep_inside = false;
         edit.note = "Deep Gate fall. Unbanked finds are gone.";
+        addon_feedback(static_cast<int>(AddonId::DeepGate), kSeAlert, "Deep Gate fall. Unbanked finds are gone.");
     }
     g.seen_hp = world.hp;
 }
@@ -433,12 +447,16 @@ void gear_tick(const AddonView& world, AddonEdit& edit) {
         edit.hp_cap = world.hp_max;
         edit.field_save = true;
         edit.note = "Pocket Relay: one field heal.";
+        if (add > 0) {
+            addon_feedback(static_cast<int>(AddonId::Relay), kSeHeal, "Pocket Relay: one field heal.");
+        }
     }
     if (g.built[index_of(AddonId::Patch)] && world.hp > 0 && world.hp < 80) {
         g.slow_heal += 1;
         if (g.slow_heal >= 30) {
             g.slow_heal = 0;
             edit.hp_delta += 1;
+            addon_feedback(static_cast<int>(AddonId::Patch), kSeHeal, "Patch Arm restored 1 HP.");
         }
     }
     if (g.decoy_ticks > 0) {
@@ -450,6 +468,7 @@ void gear_tick(const AddonView& world, AddonEdit& edit) {
             const int bonus = std::max(1, gain / 4);
             edit.zenny_delta += bonus;
             edit.note = "Zenny magnet caught a drop.";
+            addon_feedback(static_cast<int>(AddonId::Magnet), kSeZenny, "Zenny magnet caught a drop.");
         }
     }
     g.seen_zenny = world.zenny + edit.zenny_delta;
@@ -566,6 +585,9 @@ AddonEdit addon_command(AddonVerb verb, AddonId id, const AddonView& world) {
                 edit.note = "Equipped.";
                 note_flag(edit, kAddonFlagOrigin + index);
             }
+            if (id != AddonId::Dash && id != AddonId::Grapple) {
+                addon_feedback(index, kSeItem, "Roll finished the build.");
+            }
         }
         return edit;
     }
@@ -581,6 +603,9 @@ AddonEdit addon_command(AddonVerb verb, AddonId id, const AddonView& world) {
             if (index >= 1 && index <= 8) {
                 g.mastery[index - 1] = std::min(3, g.level[index]);
             }
+            if (id != AddonId::Dash && id != AddonId::Grapple) {
+                addon_feedback(index, kSeItem, "Upgrade paid.");
+            }
         }
         return edit;
     }
@@ -593,6 +618,7 @@ AddonEdit addon_command(AddonVerb verb, AddonId id, const AddonView& world) {
             }
             g.level[index] = g.level[index] > 0 ? 0 : 1;
             edit.note = g.level[index] > 0 ? "Resonance is on." : "Resonance is off.";
+            addon_feedback(static_cast<int>(AddonId::Resonance), kSeAlert, edit.note.c_str());
             return edit;
         }
         if (!g.built[index]) {
@@ -614,6 +640,7 @@ AddonEdit addon_command(AddonVerb verb, AddonId id, const AddonView& world) {
             g.decoy_ticks = 180;
             g.decoy_place = true;
             edit.note = "Decoy beacon is soaking hits.";
+            addon_feedback(static_cast<int>(AddonId::Decoy), kSeShot, "Decoy beacon is soaking hits.");
             return edit;
         }
         if (id == AddonId::Dash) {
@@ -624,11 +651,13 @@ AddonEdit addon_command(AddonVerb verb, AddonId id, const AddonView& world) {
         if (id == AddonId::WallKick) {
             g.kick_request = true;
             edit.note = "Wall kick is armed for a marked shaft.";
+            addon_feedback(static_cast<int>(AddonId::WallKick), kSeStop, "Wall kick is armed for a marked shaft.");
             return edit;
         }
         if (id == AddonId::Sentry) {
             g.plant_shot = true;
             edit.note = "The next shot stays put as the sentry.";
+            addon_feedback(static_cast<int>(AddonId::Sentry), kSeShot, "The next shot stays put as the sentry.");
             return edit;
         }
         if (id == AddonId::Analyzer) {
@@ -719,6 +748,7 @@ AddonEdit addon_apply_requests(const AddonView& world) {
 
 AddonEdit addon_tick(const AddonView& world) {
     const Lock lock;
+    addon_feedback_tick();
     AddonEdit edit;
     grant_opening_junk(world, edit);
     if (world.area != g.last_area) {
@@ -827,6 +857,7 @@ void addon_reset() {
     g = State{};
     g_stories.clear();
     g_story_key.clear();
+    addon_feedback_reset();
 }
 
 ShotSpawnOut adjust_shot_spawn(const ShotSpawn& in) {
@@ -1190,6 +1221,7 @@ AddonEdit addon_flutter_vault(int area, int room, int x, int y, int z, bool acti
     /* The room-6 spot does not start the game's own door. Each press asks
      * for room 7. The payout stays once. */
     addon_queue_vault_door(VaultDoor{0x1B, 7, 192, -1, -352, 0});
+    addon_feedback(static_cast<int>(AddonId::Vaults), kSeDoor, "Sealed vault door.");
     if (g.flutter_vault || (g.vault_pay_on && g.vault_pay_slot == 3)) {
         edit.note = "Sealed vault door.";
         return edit;
@@ -1227,6 +1259,7 @@ void addon_note_enemy_hit(int hp, int damage) {
 void addon_set_lock_hp(int hp) {
     const Lock lock;
     g.enemy_hp = hp;
+    addon_feedback_edge(static_cast<int>(AddonId::Analyzer), kSeAlert, "Analyzer locked a target.", hp >= 0);
 }
 
 void addon_arm_decoy_place() {
@@ -1344,6 +1377,13 @@ std::string addon_hud_line() {
             out << " hit " << g.last_damage;
         }
     }
+    const std::string cue = addon_feedback_line();
+    if (!cue.empty()) {
+        if (!out.str().empty()) {
+            out << "  ";
+        }
+        out << cue;
+    }
     return out.str();
 }
 
@@ -1380,6 +1420,11 @@ MoveStep addon_take_motion(int vel_x, int vel_z, bool in_shaft, int pos_x, int p
     out.vel_x = contact.vel_x;
     out.vel_z = contact.vel_z;
     out.kicked = contact.kicked;
+    if (contact.kicked && !touch.already) {
+        addon_feedback(static_cast<int>(AddonId::WallKick), kSeStop, "Wall kick.");
+    }
+    g.pull_left = 0;
+    g.dash_left = 0;
     g.kicked = out.kicked;
     g.kick_request = false;
     return out;
@@ -1571,6 +1616,7 @@ AddonEdit addon_settle_vault(int area, int room) {
     edit.zenny_delta = g.vault_loot;
     note_flag(edit, g.vault_flag);
     edit.note = "Sealed vault opened.";
+    addon_feedback(static_cast<int>(AddonId::Vaults), kSeZenny, "Sealed vault opened.");
     clear_vault_pay();
     return edit;
 }

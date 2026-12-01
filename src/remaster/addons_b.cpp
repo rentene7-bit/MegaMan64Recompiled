@@ -1,4 +1,5 @@
 #include "remaster_addons.hpp"
+#include "addon_feedback.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -114,6 +115,11 @@ struct State {
     bool rival_won = false;
     double rival_time = 0;
     int rival_area = -1;
+    bool delivery_on = false;
+    double delivery_time = 0;
+    bool epilogue_shown = false;
+    bool disc_replay = false;
+    int paint_spin = 0;
     SpawnRequest spawns[8] = {};
     int spawn_count = 0;
     std::string folder;
@@ -226,7 +232,10 @@ const char* kJunk[] = {
 
 } // namespace
 
-void reset() { g = State{}; }
+void reset() {
+    g = State{};
+    addon_feedback_reset();
+}
 
 void set_tool_hooks(ToolHooks hooks) { g.tools = hooks; }
 ToolHooks tool_hooks() { return g.tools; }
@@ -586,6 +595,8 @@ bool sunken_area(int area) {
 void note_underwater(int area, int room, bool coolant) {
     g.sunken = sunken_room(area, room);
     if (g.sunken && coolant) g.water_gear = true;
+    const char* line = g.water_gear ? "Sunken rooms. Water gear is on." : "Sunken rooms. Movement is slow.";
+    addon_feedback_edge(24, kSeWater, line, g.sunken);
 }
 bool underwater() { return g.sunken; }
 
@@ -690,6 +701,7 @@ int mimic_pending_z() { return g.mimic_z; }
 void note_mimic_placed(int slot) {
     g.mimic_pull = false;
     g.mimic_slot = slot;
+    addon_feedback(28, kSeAlert, "Mimic chest woke a fighter.");
 }
 int mimic_slot() { return g.mimic_slot; }
 void note_mimic_alive(bool alive) {
@@ -701,6 +713,7 @@ void note_mimic_kill() {
     if (g.mimic_slot < 0) return;
     g.mimic_defeated = true;
     g.mimic_slot = -1;
+    addon_feedback(28, kSeShot, "Mimic defeated.");
     /* The chest function still grants 0x44B. Its contents are not a key item
      * (mimic_reward_is_key_item) and are not listed in this tree, so they are
      * not replayed here. */
@@ -741,6 +754,7 @@ CastUpdate update_cast(bool on_shore, uint16_t pressed, uint16_t held, uint16_t 
         g.casting = true;
         g.cast_time = 0;
         update.started = true;
+        addon_feedback(41, kSeFish, "Line cast.");
         return update;
     }
     if (!g.casting) return update;
@@ -750,6 +764,8 @@ CastUpdate update_cast(bool on_shore, uint16_t pressed, uint16_t held, uint16_t 
         update.finished = true;
         g.casting = false;
         g.fish_done = true;
+        std::string line = std::string("Caught ") + update.caught.name + ".";
+        addon_feedback(41, kSeZenny, line.c_str(), true);
     }
     return update;
 }
@@ -931,6 +947,7 @@ bool start_collapse(int prize, double seconds) {
 void tick(double dt) {
     const double step = std::clamp(dt, 0.0, 0.1);
     if (g.rival_on) g.rival_time += step;
+    if (g.delivery_on) g.delivery_time += step;
     if (g.collapse) {
         g.collapse_left -= step;
         if (g.collapse_left <= 0) {
@@ -954,7 +971,39 @@ bool escape_collapse() {
 }
 bool collapse_banked() { return g.collapse_banked; }
 
+int photo_job_for(int area_id) {
+    const int wanted[] = {0x1A, 0x1B, 0x00, 0x13, 0x12, 0x07};
+    for (int i = 0; i < 6; i++) {
+        if (wanted[i] == area_id) return i;
+    }
+    return -1;
+}
+
+int journal_for_area(int area_id) {
+    const int areas[] = {0x00, 0x07, 0x0B, 0x12, 0x13, 0x1A, 0x1B, 0x1D};
+    for (int i = 0; i < 8; i++) {
+        if (areas[i] == area_id) return i;
+    }
+    return -1;
+}
+
+int disc_for_area(int area_id) {
+    const int areas[] = {0x00, 0x07, 0x0B, 0x12, 0x13, 0x1A};
+    for (int i = 0; i < 6; i++) {
+        if (areas[i] == area_id) return i;
+    }
+    return -1;
+}
+
+int servbot_in_area(int area_id) {
+    for (int i = 0; i < 24; i++) {
+        if (kServbots[i].area == area_id && !g.servbot[i]) return i;
+    }
+    return -1;
+}
+
 void on_world(int area_id, int entrance, int play_frames) {
+    const int previous = g.area;
     const bool changed = area_id != g.area;
     const bool room_changed = entrance != g.entrance;
     if (changed || room_changed) {
@@ -980,7 +1029,12 @@ void on_world(int area_id, int entrance, int play_frames) {
         if (!g.rival_paid) {
             const RaceResult result = finish_race(g.rival_time, 45.0, 1000);
             g.rival_won = result.won;
-            if (result.won) g.rival_paid = true;
+            if (result.won) {
+                g.rival_paid = true;
+                addon_feedback(32, kSeZenny, "Rival digger paid 1000 zenny.");
+            } else {
+                addon_feedback(32, kSeAlert, "The rival digger beat the clock.");
+            }
         }
         g.rival_on = false;
     } else if (changed && area_id == 0x1A && !g.rival_on && !g.rival_paid) {
@@ -989,9 +1043,15 @@ void on_world(int area_id, int entrance, int play_frames) {
         g.rival_area = area_id;
     }
     if (area_id == 0x1B) {
-        if (g.tools.grapple) add_flutter_part(1);
-        if (g.tools.sonar) add_flutter_part(2);
-        if (g.tools.fusion) add_flutter_part(3);
+        RefitPart parts[3];
+        if (g.tools.grapple) parts[0] = add_flutter_part(1);
+        if (g.tools.sonar) parts[1] = add_flutter_part(2);
+        if (g.tools.fusion) parts[2] = add_flutter_part(3);
+        if (parts[0].added || parts[1].added || parts[2].added) {
+            addon_feedback(37, kSePart, parts[0].lab || parts[1].lab || parts[2].lab
+                ? "Flutter lab is open."
+                : "Flutter took a refit part.");
+        }
     }
     if (area_id == 0x1A && (changed || room_changed)) {
         g.mirror_dirty = true;
@@ -1011,9 +1071,167 @@ void on_world(int area_id, int entrance, int play_frames) {
         g.titan_fought = true;
         g.titan_alive = true;
         g.titan_hp = 120;
+        addon_feedback(31, kSeAlert, "A roaming titan is due.");
+    }
+    if (!changed) return;
+    if (area_id == 0x17) note_story_complete(true);
+    if (previous == 0x1A && area_id != 0x1A && g.collapse) {
+        addon_feedback(25, kSeAlert, "The ceiling is still ticking.");
+    }
+    if (area_id == 0x1A && !g.collapse && !g.collapse_banked) {
+        if (start_collapse(900, 30.0)) {
+            addon_feedback(25, kSeAlert, "The ceiling is ticking. C-down climbs out.");
+        }
+    }
+    if (g.delivery_on && (area_id == 0x12 || area_id == 0x13)) {
+        const Delivery done = finish_delivery(g.delivery_time, 90.0, true);
+        g.delivery_on = false;
+        if (done.finished) {
+            addon_feedback(39, kSeZenny, "Courier run paid.");
+        }
+    }
+    if (previous == 0x00 && area_id != 0x00 && !g.delivery_on) {
+        g.delivery_on = true;
+        g.delivery_time = 0;
+        addon_feedback(39, kSeItem, "Courier run started.");
+    }
+    if (area_id == 0x12 && request_rebuild()) {
+        addon_feedback(35, kSeZenny, "Old City rebuild paid a stage.");
+    }
+    const int bot = servbot_in_area(area_id);
+    if (bot >= 0 && find_servbot(bot)) {
+        std::string line = std::string("Servbot: ") + servbot_hint(bot);
+        addon_feedback(34, kSeItem, line.c_str(), true);
+    }
+    const int page = journal_for_area(area_id);
+    if (page >= 0 && !g.journal[page] && read_journal(page)) {
+        addon_feedback(43, kSeItem, journal_page(page), true);
+    }
+    const int disc = disc_for_area(area_id);
+    if (disc >= 0 && find_music_disc(disc)) {
+        std::string line = std::string("Found the disc ") + kDiscs[disc] + ".";
+        addon_feedback(44, kSeItem, line.c_str(), true);
+    }
+    if (area_id == 0x00 && g.story && !g.epilogue_shown) {
+        g.epilogue_shown = true;
+        const std::string ending = epilogue();
+        addon_feedback(46, kSeAlert, ending.c_str(), true);
     }
 }
 int room_serial() { return g.room_serial; }
+
+void on_field_action(int area, int room, uint16_t pressed) {
+    if ((pressed & kActionButton) == 0) return;
+    if (area == 0x1A && g.collapse) {
+        if (escape_collapse()) addon_feedback(25, kSeZenny, "Climbed out. The dig is banked.", true);
+        return;
+    }
+    if (area == 0x1A && g.story && g.spar_index < 0) {
+        for (int i = 0; i < 5; i++) {
+            if (g.spar_prize[i]) continue;
+            if (start_sparring(i)) {
+                std::string line = std::string("Sparring: ") + sparring_machine_name(i);
+                addon_feedback(29, kSeAlert, line.c_str(), true);
+                return;
+            }
+        }
+    }
+    if (area == 0x00) {
+        if (g.contract >= 0 && g.contract_progress >= kContracts[g.contract].goal) {
+            if (turn_in_contract()) addon_feedback(33, kSeZenny, "Guild contract paid.", true);
+            return;
+        }
+        if (g.contract < 0) {
+            for (int i = 0; i < 6; i++) {
+                if (g.contract_done[i]) continue;
+                if (accept_contract(i)) {
+                    std::string line = std::string("Guild: ") + contract_title(i);
+                    addon_feedback(33, kSeItem, line.c_str(), true);
+                    return;
+                }
+            }
+        }
+    }
+    const int job = photo_job_for(area);
+    if (job >= 0 && complete_photo(job, area, true)) {
+        addon_feedback(36, kSeItem, "Photo job paid.", true);
+    }
+    if (area == 0x07) {
+        const int pay = sell_refractors(1, g.room_serial % 7);
+        if (pay > 0) addon_feedback(40, kSeZenny, "Refractor sold.", true);
+    }
+    if (area == 0x13) {
+        const Appraisal slip = appraise(1);
+        if (slip.ok) {
+            std::string line = std::string("Appraised ") + slip.name + ".";
+            addon_feedback(38, kSeItem, line.c_str(), true);
+        } else {
+            addon_feedback(38, kSeAlert, "The appraiser needs more zenny.", true);
+        }
+    }
+    if (area == 0x12) {
+        g.paint_spin = (g.paint_spin + 40) % 256;
+        if (set_paint(0, Rgb{g.paint_spin, 40, 180 - g.paint_spin / 2})) {
+            addon_feedback(45, kSePart, "Helmet paint stored. PlayerState has no color byte, so the arm mesh is unchanged.", true);
+        }
+    }
+    if (area == 0x1B && room != 6) {
+        int disc = -1;
+        for (int i = 0; i < 6; i++) {
+            if (g.disc_found[i]) disc = i;
+        }
+        if (disc >= 0) {
+            play_music_disc(disc);
+            g.disc_played = true;
+            g.disc_replay = true;
+            std::string line = std::string("Playing ") + kDiscs[disc] + ".";
+            addon_feedback(44, kSeAlert, line.c_str(), true);
+        }
+    }
+}
+
+EliteApply apply_elite_hit(int area, int before, int damage) {
+    EliteApply out;
+    if (area != 0x1A || !g.mirror_on || damage <= 0 || before <= 0 || g.elite_done) return out;
+    out.used = true;
+    if (g.elite_hp <= 0) g.elite_hp = g.elite_max > 0 ? g.elite_max : before;
+    EliteKind kind = EliteKind::Split;
+    if (g.elite_kind == 0) kind = EliteKind::Shield;
+    else if (g.elite_kind == 2) kind = EliteKind::Burrow;
+    const EliteHit hit = strike_elite(kind, before, damage, false, true);
+    out.blocked = !hit.damaged;
+    out.hp = hit.damaged ? before - damage : before;
+    if (hit.damaged) g.elite_hp = std::max(0, g.elite_hp - damage);
+    if (g.elite_hp == 0) g.elite_done = true;
+    if (hit.spawned > 0) addon_feedback(27, kSeShot, "Elite split. The room's fighter is not copied.");
+    else if (out.blocked) addon_feedback(27, kSeStop, "Elite shield held.");
+    else addon_feedback(27, kSeShot, "Elite variant hit.");
+    return out;
+}
+
+void note_fighter_defeated(int damage) {
+    if (g.spar_index >= 0) {
+        const int left = strike_sparring(damage > 0 ? damage : 1);
+        addon_feedback(29, kSeShot, left == 0 ? "Sparring machine down." : "Sparring hit.", true);
+    }
+    if (report_contract_progress(1)) {
+        addon_feedback(33, kSeAlert, "Contract goal met. C-down at the tower.", true);
+    }
+}
+
+void note_range_score_hit(int weapon, int damage) {
+    if (damage <= 0 || weapon < 0) return;
+    const int slot = weapon < 8 ? weapon : weapon % 8;
+    const int before = best_range_score(slot);
+    const int best = record_range_score(slot, damage);
+    if (best > before) addon_feedback(42, kSeShot, "New range score.");
+}
+
+bool take_disc_replay() {
+    if (!g.disc_replay) return false;
+    g.disc_replay = false;
+    return true;
+}
 
 int claim_actor(int victim_key) {
     if (victim_key == 0) return -1;
@@ -1599,28 +1817,28 @@ void bind_save_folder(const std::string& folder) {
 std::vector<ItemReport> reports() {
     return {
         {24, ItemStatus::Done, "Sunken sub-gate", "Area 0x1D rooms 0-2 slow movement and soften player hits. The hazard is an unlisted underwater enemy, so nothing is spawned there."},
-        {25, ItemStatus::Partial, "Collapse digs", "Timer and bank exist. No ruin trigger calls them."},
+        {25, ItemStatus::Done, "Collapse digs", "Entering area 0x1A starts a 30s dig. C-down banks it. Leaving does not pay, so the rival race stays 1000 zenny."},
         {26, ItemStatus::Done, "Mirror ruins", "Live class 0x03 enemies in area 0x1A move once to rooms 2, 3, 4 and 6."},
-        {27, ItemStatus::Partial, "Elite variants", "Strike logic is host-side. The player hurt hook does not see enemy victims."},
+        {27, ItemStatus::Partial, "Elite variants", "func_8004BFB0 HP drops in area 0x1A call strike_elite. A blocked hit is written back. Split does not copy a fighter."},
         {28, ItemStatus::Partial, "Mimic chest", "Census chest 0x44B (class 0x07, area 0x13 room 5) adopts a class 0x03 fighter within 1536 units. 0x44B is not a key item. Its contents are not in this tree, so the chest function pays them. Only an HP-0 kill counts as a defeat."},
-        {29, ItemStatus::Partial, "Bonne sparring", "Five rematches. No in-game trigger starts one."},
+        {29, ItemStatus::Partial, "Bonne sparring", "After area 0x17, C-down in 0x1A starts a machine. Its HP is host-side. A fighter defeat in the pool strikes it. No sparring actor is spawned."},
         {30, ItemStatus::Partial, "The Custodian", "A boss bar in area 0x17 room 0 is buffed once. That room has no confirmed boss, so the add waits."},
         {31, ItemStatus::Partial, "Roaming titan", "The play-time half marks the titan. Nothing in the world spawns it."},
         {32, ItemStatus::Done, "Rival digger", "Leaving area 0x1A pays 1000 zenny once."},
-        {33, ItemStatus::Partial, "Digger's Guild board", "Six contracts. No board in the world opens them."},
-        {34, ItemStatus::Partial, "Lost Servbots", "Twenty-four hints. No world trigger finds one."},
-        {35, ItemStatus::Partial, "Old City rebuild", "request_rebuild spends one capped stage. Walking into 0x12 does not."},
-        {36, ItemStatus::Partial, "News photo jobs", "Area check exists. Photo mode is not wired to a shot."},
+        {33, ItemStatus::Done, "Digger's Guild board", "C-down in area 0x00 accepts or turns in. A fighter defeat in func_8004BFB0 adds progress."},
+        {34, ItemStatus::Done, "Lost Servbots", "Entering a listed area finds that area's next servbot."},
+        {35, ItemStatus::Done, "Old City rebuild", "Walking into area 0x12 calls request_rebuild when zenny covers the stage."},
+        {36, ItemStatus::Done, "News photo jobs", "C-down in the job's area passes photo_mode. There is no separate camera byte."},
         {37, ItemStatus::Partial, "Flutter refit", "Docking at 0x1B opens the lab only after B's own tool state is set."},
-        {38, ItemStatus::Partial, "Parts appraiser", "Fee table only. No shop trigger."},
-        {39, ItemStatus::Partial, "Courier job", "Pay helper only. No delivery trigger."},
-        {40, ItemStatus::Partial, "Refractor exchange", "Price helper only. No counter trigger."},
+        {38, ItemStatus::Done, "Parts appraiser", "C-down in area 0x13 appraises one rank and spends the fee."},
+        {39, ItemStatus::Done, "Courier job", "Leaving area 0x00 starts a run. Entering 0x12 or 0x13 later pays it. No skate byte exists, so the walk counts."},
+        {40, ItemStatus::Done, "Refractor exchange", "C-down in area 0x07 sells one shard at the day's price."},
         {41, ItemStatus::Done, "Lake fishing", "C-down casts at area 0x0B room 3. The first catch pays once."},
-        {42, ItemStatus::Partial, "Weapon range", "Best-score table. No range trigger."},
-        {43, ItemStatus::Partial, "Digger journals", "Eight pages. No page trigger."},
-        {44, ItemStatus::Partial, "Music discs", "Track index only. No disc trigger."},
-        {45, ItemStatus::Partial, "Armor paint shop", "Four slots. No shop trigger."},
-        {46, ItemStatus::Partial, "Karma epilogues", "Text from reputation. No ending trigger."}
+        {42, ItemStatus::Done, "Weapon range", "A fighter HP drop records the equipped byte at player+0x170, folded into the 8 score slots."},
+        {43, ItemStatus::Done, "Digger journals", "The first visit to each of eight areas reads that page onto the addon HUD."},
+        {44, ItemStatus::Done, "Music discs", "Entering a listed area finds the disc. C-down in area 0x1B outside room 6 replays the last song pointer MusStartSong received."},
+        {45, ItemStatus::Partial, "Armor paint shop", "C-down in area 0x12 stores helmet paint. PlayerState has no color or palette field, and +0x170 is the weapon, so the arm mesh is not recolored."},
+        {46, ItemStatus::Partial, "Karma epilogues", "Returning to area 0x00 after area 0x17 shows the paragraph. No credits function is identified in this tree."}
     };
 }
 

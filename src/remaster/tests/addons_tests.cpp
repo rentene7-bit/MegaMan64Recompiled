@@ -1,6 +1,8 @@
 #include "addons.hpp"
+#include "addon_feedback.hpp"
 #include "addon_tools.hpp"
 #include "tally.hpp"
+#include "remaster_addons.hpp"
 
 #include <iostream>
 #include <string>
@@ -471,6 +473,75 @@ int run_addon_tests() {
     addon_bind_story("slot-a.bin|");
     AddonEdit restored = addon_command(AddonVerb::OpenVault, AddonId::Vaults, world);
     expect(restored.note.find("Waiting") != std::string::npos, "the marked save still has its ping");
+
+    addon_reset();
+    world = rich();
+    world.area = 0x13;
+    addon_command(AddonVerb::FindJunk, AddonId::Sonar, world);
+    addon_command(AddonVerb::Build, AddonId::Sonar, world);
+    addon_feedback_reset();
+    AddonEdit pinged = addon_command(AddonVerb::Ping, AddonId::Sonar, world);
+    expect(pinged.note.find("marked") != std::string::npos, "sonar ping still marks a vault");
+    expect(addon_feedback_line().find("Sonar marked") != std::string::npos, "sonar ping is on the addon hud");
+    int se = -1;
+    expect(addon_feedback_take_se(se) && se == kSePing, "sonar ping queues MusStartEffect index 1");
+
+    addon_reset();
+    world = rich();
+    addon_command(AddonVerb::FindJunk, AddonId::Dash, world);
+    addon_command(AddonVerb::Build, AddonId::Dash, world);
+    addon_command(AddonVerb::UseGear, AddonId::Dash, world);
+    expect(!addon_feedback_take_se(se), "dash does not take a cue");
+    expect(addon_feedback_line().empty(), "dash does not write the addon hud");
+
+    addon_reset();
+    world = rich();
+    addon_command(AddonVerb::FindJunk, AddonId::Grapple, world);
+    addon_command(AddonVerb::Build, AddonId::Grapple, world);
+    addon_command(AddonVerb::UseGear, AddonId::Grapple, world);
+    expect(!addon_feedback_take_se(se), "grapple does not take a cue");
+    expect(addon_feedback_line().empty(), "grapple does not write the addon hud");
+
+    remaster::addons::reset();
+    remaster::addon_feedback_reset();
+    remaster::addons::note_zenny(0);
+    remaster::addons::on_world(0x1A, 2, 0);
+    expect(!remaster::addons::start_collapse(1, 1.0), "entering the gate starts the collapse dig");
+    int dig_se = -1;
+    expect(remaster::addon_feedback_take_se(dig_se) && dig_se == kSeAlert, "the dig queues MusStartEffect index 8");
+    remaster::addons::on_field_action(0x1A, 2, remaster::addons::kActionButton);
+    expect(remaster::addons::collapse_banked(), "C-down banks the dig");
+    expect(!remaster::addons::journals_complete(), "one gate page is not the whole journal");
+
+    remaster::addons::reset();
+    remaster::addon_feedback_reset();
+    remaster::addons::note_zenny(400);
+    remaster::addons::on_field_action(0x13, 0, remaster::addons::kActionButton);
+    expect(remaster::addons::zenny() == 600, "the market photo pays 300 and the appraiser takes 100");
+    expect(remaster::addon_feedback_line().find("Appraised") != std::string::npos, "the appraisal is on the hud");
+
+    remaster::addons::reset();
+    remaster::addon_feedback_reset();
+    remaster::addons::on_world(0x17, 0, 0);
+    remaster::addons::on_field_action(0x1A, 0, remaster::addons::kActionButton);
+    expect(remaster::addons::sparring_hp() > 0, "C-down after the boss district starts a sparring machine");
+    remaster::addons::note_fighter_defeated(1000);
+    expect(remaster::addons::sparring_hp() == 0, "a fighter defeat finishes the machine");
+
+    remaster::addons::on_world(0x00, 0, 0);
+    expect(remaster::addon_feedback_line().find("city") != std::string::npos || remaster::addon_feedback_line().find("island") != std::string::npos
+        || remaster::addon_feedback_line().find("roofs") != std::string::npos || remaster::addon_feedback_line().find("ruins") != std::string::npos,
+        "returning to the tower shows an epilogue");
+
+    remaster::addons::note_range_score_hit(2, 40);
+    remaster::addons::note_range_score_hit(2, 10);
+    expect(remaster::addons::best_range_score(2) == 40, "a lighter hit does not erase the range best");
+
+    const remaster::addons::EliteApply elite_elsewhere = remaster::addons::apply_elite_hit(0x13, 20, 5);
+    expect(!elite_elsewhere.used, "elites are only the mirror gate");
+
+    remaster::addons::on_field_action(0x12, 1, remaster::addons::kActionButton);
+    expect(remaster::addon_feedback_line().find("arm mesh") != std::string::npos, "paint says the arm mesh is unchanged");
 
     return g_failed;
 }
