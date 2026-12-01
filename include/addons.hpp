@@ -255,6 +255,10 @@ struct MoveStep {
 };
 
 MoveStep step_motion(MoveStep in, bool want_dash, bool want_kick, bool in_shaft);
+/* False: the player hook is func_80069A64's entry, before old is saved and
+ * before the state handler assigns spd. A speed or position write there is
+ * overwritten or becomes the collision baseline. */
+bool player_speed_commit_safe();
 
 struct WallTouch {
     int vel_x = 0;

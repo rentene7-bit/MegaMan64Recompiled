@@ -609,7 +609,7 @@ AddonEdit addon_command(AddonVerb verb, AddonId id, const AddonView& world) {
                 opened.note = "Grapple pulled the vault open.";
                 return opened;
             }
-            edit.note = "Grapple is partial. Facing is not verified, so it does not pull you.";
+            edit.note = "Grapple is partial. Forward speed is player+0x44, rotated by the yaw at +0x56, then collided against old. The player hook runs before that, so it does not pull you.";
             return edit;
         }
         if (id == AddonId::Decoy) {
@@ -620,7 +620,7 @@ AddonEdit addon_command(AddonVerb verb, AddonId id, const AddonView& world) {
         }
         if (id == AddonId::Dash) {
             g.dash_left = 8;
-            edit.note = "Dash is partial. Facing is not verified, so it does not move you.";
+            edit.note = "Dash is partial. Forward speed is player+0x44, rotated by the yaw at +0x56, then collided against old. The player hook runs before that, so it does not move you.";
             return edit;
         }
         if (id == AddonId::WallKick) {
@@ -1017,6 +1017,10 @@ int fusion_part_byte(int slot_a, int slot_b) {
     return 1;
 }
 
+bool player_speed_commit_safe() {
+    return false;
+}
+
 MoveStep step_motion(MoveStep in, bool want_dash, bool want_kick, bool in_shaft) {
     MoveStep out = in;
     if (want_dash) {
@@ -1295,9 +1299,11 @@ std::string addon_menu_line() {
 
 MoveStep addon_take_motion(int vel_x, int vel_z, bool in_shaft, int pos_x, int pos_z) {
     const Lock lock;
-    /* Research records facing at player+0x56. The sign that turns that yaw
-     * into +0x44/+0x48 was not in the notes, so the step is left on the
-     * velocity the game already has. */
+    /* spd.vx (+0x44) is local forward. Obj_pos_set rotates it by ang.vy
+     * (+0x56), and Obj_map_push_out then collides pos against old. This hook
+     * is the entry of func_80069A64, before old is saved and before the
+     * state handler assigns spd, so the dash and grapple counts are cleared
+     * instead of written. */
     if (g.have_pos && (pos_x != g.last_x || pos_z != g.last_z)) {
         g.kicked = false;
     }

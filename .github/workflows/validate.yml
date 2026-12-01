@@ -13,6 +13,8 @@ on:
     secrets:
       SECRET_NAME:
         required: true
+      SECRET_TOKEN:
+        required: true
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -93,6 +95,8 @@ jobs:
           
           cmake -DCMAKE_BUILD_TYPE=${{ matrix.type }} -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER=clang++-15 -DCMAKE_C_COMPILER=clang-15 -DCMAKE_MAKE_PROGRAM=ninja -G Ninja -S . -B cmake-build
           cmake --build cmake-build --config ${{ matrix.type }} --target MegaMan64Recompiled -j $(nproc)
+          cmake --build cmake-build --config ${{ matrix.type }} --target remaster_tests -j $(nproc)
+          ./cmake-build/remaster_tests
       - name: Prepare Archive
         run: |
           mv cmake-build/MegaMan64Recompiled MegaMan64Recompiled
@@ -362,11 +366,14 @@ jobs:
           path: |
             MegaMan64Recompiled.pdb
   build-macos:
-    runs-on: macos-15
+    # macos-14 was retired on 2026-11-02. macos-15 is arm64, and those runners
+    # are not being acquired ("capacity constraints"), so the job never starts.
+    # macos-15-intel is the supported macOS 15 image that still has runners.
+    runs-on: macos-15-intel
     strategy:
       matrix:
         type: [ Debug, Release ]
-    name: macos (x64, arm64, ${{ matrix.type }})
+    name: macos (x64, ${{ matrix.type }})
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -425,7 +432,7 @@ jobs:
           
           cmake -DCMAKE_BUILD_TYPE=${{ matrix.type }} -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_MAKE_PROGRAM=ninja -G Ninja -S . -B cmake-build \
           -DPATCHES_LD=/opt/local/bin/ld.lld-mp-18 -DCMAKE_AR=/opt/local/bin/llvm-ar-mp-18 -DPATCHES_C_COMPILER=/opt/local/bin/clang-mp-18 \
-          -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64"
+          -DCMAKE_OSX_ARCHITECTURES=x86_64
           cmake --build cmake-build --config ${{ matrix.type }} --target MegaMan64Recompiled -j $(sysctl -n hw.ncpu)
       - name: Prepare Archive
         run: |
