@@ -73,33 +73,44 @@ The same add-on will not queue another cue for 20 frames, except a rising edge (
 | 22 The Deep Gate | F6 in an opened slot-0 vault reloads the room and banks a find. Extract pays zenny. A fatal fall clears the unbanked find. | Yes. The reload is the game's own room load. HUD names the floor, the extract, or the fall. | Yes. SE 6 on a floor. SE 7 on extract. SE 8 on a fall. | None. |
 | 23 Sealed vaults | A marked ruin, or C-down at the Flutter door, writes the door at `0x802047C0`. Zenny is paid when the destination room loads. | Yes. The room changes. HUD: "Vault door opening.", "Sealed vault door.", or "Sealed vault opened." | Yes. SE 6 for the door. SE 7 when the payout lands. | None. |
 | 24 Sunken sub-gate | Area `0x1D` rooms 0–2 scale movement and cap player hits. The tint goes blue. | Yes. Slower movement and the background tint at `0x80204894`. HUD: "Sunken rooms. Movement is slow." or the water-gear line. | Yes. SE 9 once per entry. | None. No enemy is spawned there. The rooms have no air gauge and the hazard is not in the live mask. |
-| 25 Collapse digs | `start_collapse` arms a timer. Nothing in the world calls it. | No | No | No in-game trigger, so a cue inside the helper would never reach the player. |
+| 25 Collapse digs | Entering area `0x1A` calls `start_collapse(900, 30)`. C-down calls `escape_collapse`. Leaving the area does not pay. | Yes. HUD: "The ceiling is ticking. C-down climbs out." and "Climbed out. The dig is banked." | Yes. SE 8 when it starts. SE 7 when it is banked. | None for the cue. No ceiling mesh is spawned. |
 | 26 Mirror ruins | In area `0x1A`, one live class `0x03` fighter is moved to the room's remix spot. | Yes. That fighter changes position. HUD: "Mirror ruins shifted a fighter." | Yes. SE 10. | None. |
-| 27 Elite variants | `strike_elite` changes HP by kind. The hurt hook does not see enemy victims, and `claim_actor` is not called from the game. | No. The red tint only runs while `elite_hp > 0`, which the game never sets. | No | No in-game trigger. |
+| 27 Elite variants | `func_8004BFB0` sees a class `0x03` HP drop in area `0x1A` and calls `strike_elite`. A blocked hit is written back onto `+0x6E`. | Yes. The red scene tint while elite HP is above 0, the HP change, and a copied live effect or drop when the pool already has one. HUD: "Elite variant hit.", "Elite shield held.", or "Elite split. The room's fighter is not copied." | Yes. SE 4 on a hit. SE 5 when the shield holds. | Split does not create a second fighter. Copying a slot the room is not already updating would call `D_801AF428` with an unknown index. |
 | 28 Mimic chest | Census chest `0x44B` adopts a nearby class `0x03` fighter. An HP-0 kill counts as the defeat. | Yes. The fighter is moved to the chest. HUD: "Mimic chest woke a fighter." and "Mimic defeated." | Yes. SE 8 on the wake. SE 4 on the kill. | None. The chest still pays its original contents. |
-| 29 Bonne sparring | `start_sparring` runs a rematch table. Nothing in the world calls it. | No | No | No in-game trigger. |
+| 29 Bonne sparring | Entering area `0x17` marks the story done. C-down in area `0x1A` then calls `start_sparring`. A fighter falling to 0 HP in `func_8004BFB0` calls `strike_sparring`. | Yes. HUD: "Sparring: <machine>" and "Sparring machine down." The HP is host-side. | Yes. SE 8 when a machine starts. SE 4 on a hit. | No sparring actor is placed. The pool is not given a new header. |
 | 30 The Custodian | A boss bar in area `0x17` room 0 is buffed once per slot and header. | Yes. The bar's HP halfword changes when the buff adds health. HUD: "The Custodian reinforced the boss." | Yes. SE 8. | The room still has no confirmed boss. The cue runs only if a bar actor is actually updated. |
 | 31 Roaming titan | At 36,000 play frames outside the sunken rooms, the titan flag is set. Nothing is spawned. | Yes. HUD: "A roaming titan is due." No titan model. | Yes. SE 8. | No actor is placed. There is no spawn for it in the live mask. |
 | 32 Rival digger | Leaving area `0x1A` settles the race. A win pays 1,000 zenny once. | Yes. HUD: "Rival digger paid 1000 zenny." or "The rival digger beat the clock." The zenny counter updates on a win. | Yes. SE 7 on a win. SE 8 on a loss. | None. |
-| 33 Digger's Guild board | `accept_contract` and `turn_in_contract` are host helpers. | No | No | No board in the world opens them. |
-| 34 Lost Servbots | `find_servbot` is a host helper. | No | No | No world trigger finds one. |
-| 35 Old City rebuild | `request_rebuild` spends a stage. Walking into `0x12` does not. | No | No | No world trigger. |
-| 36 News photo jobs | `complete_photo` checks an area. Photo mode is not wired to a shot. | No | No | No world trigger. |
+| 33 Digger's Guild board | C-down in area `0x00` calls `accept_contract` or `turn_in_contract`. A fighter defeat calls `report_contract_progress`. | Yes. HUD: "Guild: <title>", "Contract goal met. C-down at the tower.", or "Guild contract paid." Zenny changes on the turn-in. | Yes. SE 2 on accept. SE 8 when the goal is met. SE 7 on the payout. | None. |
+| 34 Lost Servbots | Entering an area listed on a servbot calls `find_servbot` for the next one there. | Yes. HUD: "Servbot: <hint>." | Yes. SE 2. | None. The servbot is not a new actor. |
+| 35 Old City rebuild | Entering area `0x12` calls `request_rebuild` when zenny covers the stage. | Yes. The rebuild tint (`scene_tint`) and the zenny drop. HUD: "Old City rebuild paid a stage." | Yes. SE 7. | None. |
+| 36 News photo jobs | C-down in a job area calls `complete_photo` with photo mode set. The areas are `0x1A`, `0x1B`, `0x00`, `0x13`, `0x12`, and `0x07`. | Yes. HUD: "Photo job paid." Zenny rises by 300. | Yes. SE 2. | There is no camera byte. The shutter is the action button. |
 | 37 Flutter refit | Entering area `0x1B` with grapple, sonar, or fusion records a part. Three parts open the lab. | Yes. HUD: "Flutter took a refit part." or "Flutter lab is open." | Yes. SE 12. | None for the cue. The lab does not change the dock model. |
-| 38 Parts appraiser | `appraise` is a fee table. | No | No | No shop trigger. |
-| 39 Courier job | `finish_delivery` is a pay helper. | No | No | No delivery trigger. |
-| 40 Refractor exchange | `sell_refractors` is a price helper. | No | No | No counter trigger. |
+| 38 Parts appraiser | C-down in area `0x13` calls `appraise(1)`. | Yes. HUD: "Appraised <name>." Zenny falls by the fee. | Yes. SE 2, or SE 8 if the fee cannot be paid. | None. |
+| 39 Courier job | Leaving area `0x00` starts the clock in `tick`. A later enter of `0x12` or `0x13` calls `finish_delivery`. | Yes. HUD: "Courier run started." and "Courier run paid." | Yes. SE 2 on the start. SE 7 on the pay. | No skate byte is on `PlayerState`, so a finished walk counts. |
+| 40 Refractor exchange | C-down in area `0x07` calls `sell_refractors(1, day)`. | Yes. HUD: "Refractor sold." Zenny rises by the day's price. | Yes. SE 7. | None. |
 | 41 Lake fishing | C-down at area `0x0B` room 3 casts. Releasing the line resolves a catch. The first payout is once. | Yes. HUD: "Line cast." and "Caught <name>." | Yes. SE 11 on the cast. SE 7 on the catch. | None. No rod model is spawned. |
-| 42 Weapon range | `record_range_score` stores a best score. | No | No | No range trigger. |
-| 43 Digger journals | `read_journal` stores a page. | No | No | No page trigger. |
-| 44 Music discs | `play_music_disc` can start a disc track through the jukebox callback. Nothing in the world calls it. | No | No. A host call would start music, not a sound effect. | No disc trigger in the world. |
-| 45 Armor paint shop | `set_paint` stores a color. `scene_tint` does not read it. | No | No | No shop trigger, and paint is not applied to the arm. |
-| 46 Karma epilogues | `epilogue` builds a paragraph from reputation. Nothing calls it at an ending. | No | No | No ending trigger. |
+| 42 Weapon range | A class `0x03` HP drop records `record_range_score` for the byte at player `+0x170`, folded into the eight slots. | Yes. HUD: "New range score." The hit itself is the shot the game already drew. | Yes. SE 4 when the best rises. | None. |
+| 43 Digger journals | The first visit to `0x00`, `0x07`, `0x0B`, `0x12`, `0x13`, `0x1A`, `0x1B`, or `0x1D` calls `read_journal`. | Yes. HUD: that page's text. | Yes. SE 2. | None. |
+| 44 Music discs | Entering `0x00`, `0x07`, `0x0B`, `0x12`, `0x13`, or `0x1A` calls `find_music_disc`. C-down in area `0x1B` outside room 6 calls `MusStartSong` (`func_8008A7D0_65BD0`) with the last song pointer that function received. | Yes. HUD: "Found the disc <title>." and "Playing <title>." The song is one the game already started. | Yes. SE 2 on the find. SE 8 when play is requested. The music is `MusStartSong`, not a second sample. | The replay waits until the game has called `MusStartSong` once, so the pointer is a real song. |
+| 45 Armor paint shop | C-down in area `0x12` calls `set_paint` on the open helmet slot. | Partial. HUD: "Helmet paint stored. PlayerState has no color byte, so the arm mesh is unchanged." The color is saved. | Yes. SE 12. | `PlayerState` in `patches/common_structs.h` has no color or palette field. Player `+0x170` is the equipped weapon, confirmed in `docs/research_hooks.md`, not a tint. The mesh is not recolored. |
+| 46 Karma epilogues | Entering area `0x00` after area `0x17` calls `epilogue` once. | Yes. HUD: that paragraph. | Yes. SE 8. | No credits function is identified in this tree, so this is the return to the tower, not the staff roll. |
 
 Weapon swap (`[` / `]` writing the equipped special at player `+0x170`) is not one of the 46. It is unchanged.
 
+## In-world copies
+
+`burst_known_effect` in `src/game/remaster_api.cpp` copies one slot of the effect and drop pool at `0x801ADD70` (`EffectActor`, stride `0x58`, drawn by `func_8003A94C` and updated by `func_8004C270`). It prefers a live drop whose type byte is `0x87`. Otherwise it copies an effect the room is already updating (`unk3 < 0x80`). Words that point inside the source slot are retargeted. The copy is cleared after 45 frames. If the room has neither, nothing is spawned.
+
+That copy runs for:
+
+- Charge shot, piercing shot, ricochet, bounce, arc chain, and the sentry plant.
+- Enemy hits that also run coolant, mastery, resonance, the elite strike, or the range score, including the magnet while a drop is sliding.
+
 ## Counts
 
-- Already had both visible and audible feedback before this change: 0.
-- Given both on a trigger the player can hit: 29 (add-ons 2–16 except 1 and 17, plus 18–24, 26, 28, 30–32, 37, and 41).
-- Still lacking: 1 and 17, left for the other agent, and 25, 27, 29, 33–36, 38–40, and 42–46, because nothing in the running game calls them.
+- Already had both visible and audible feedback before any of this work: 0.
+- First pass, both on a trigger the player could already hit: 29 (add-ons 2–16 except 1 and 17, plus 18–24, 26, 28, 30–32, 37, and 41).
+- This pass wires the other 17 to the player hook `func_80069A64` or the enemy update `func_8004BFB0`. All 17 now queue a HUD line and a range-checked `MusStartEffect` index.
+- Still not a full world object: 27 does not copy a fighter for a split, 29 keeps sparring HP on the host, 45 does not recolor the arm, and 46 is not a credits function.
+- Left untouched: 1 Grapple, 17 Dash, and the weapon swap.

@@ -255,8 +255,8 @@ int main() {
     reset();
     note_zenny(2500);
     on_world(0x12, 1, 0);
-    expect(rebuild_stage() == 0, "walking into the old city does not spend zenny");
-    expect(request_rebuild(), "an explicit rebuild spends one stage");
+    expect(rebuild_stage() == 1, "walking into the old city spends the rubble stage");
+    expect(!request_rebuild(), "the next stage waits for more zenny");
     expect(zenny() == 500, "the rubble stage costs 2000");
     expect(scene_tint().active && scene_tint().r == 150, "the rebuild warms the scene");
     expect(settle_zenny(2500) == 500, "the game zenny is charged the stage cost");

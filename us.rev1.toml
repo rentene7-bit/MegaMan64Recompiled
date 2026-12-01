@@ -227,6 +227,13 @@ func = "func_8006036C_3B76C"
 before_vram = 0x8006036C
 text = "remaster_warp_flag_set(rdram, ctx);"
 
+# MusStartSong. a0 is the song the game is about to start. Record that pointer
+# so a found disc can replay a track the game already used.
+[[patches.hook]]
+func = "func_8008A7D0_65BD0"
+before_vram = 0x8008A7D0
+text = "remaster_note_song(rdram, ctx);"
+
 # Player object is a0. Record it and its live HP at +0x6E.
 [[patches.hook]]
 func = "func_80069A64_44E64"
