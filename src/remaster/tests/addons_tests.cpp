@@ -1,5 +1,6 @@
 #include "addons.hpp"
 #include "addon_tools.hpp"
+#include "tally.hpp"
 
 #include <iostream>
 #include <string>
@@ -9,8 +10,8 @@ namespace {
 int g_failed = 0;
 
 void expect(bool ok, const char* name) {
+    test_tally(ok, name);
     if (!ok) {
-        std::cerr << "FAIL " << name << "\n";
         g_failed += 1;
     }
 }

@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <cstring>
 #include <fstream>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -21,9 +22,8 @@ namespace remaster {
 namespace {
 
 std::filesystem::path g_app_folder;
-std::string g_save_identity;
-std::chrono::steady_clock::time_point g_save_identity_at{};
-bool g_save_identity_ready = false;
+SaveIdentityCache g_save_identity;
+std::optional<std::chrono::steady_clock::time_point> g_clock_override;
 std::atomic<int> g_draw_distance{static_cast<int>(DrawDistance::Off)};
 std::atomic<int> g_texture_budget{static_cast<int>(TextureBudget::Mb512)};
 std::atomic<bool> g_ps1_music{false};
@@ -53,11 +53,7 @@ uint64_t directory_bytes(const std::filesystem::path& path, int depth, int& file
 }
 
 bool is_save_name(const std::filesystem::path& path) {
-    std::string ext = path.extension().string();
-    for (char& ch : ext) {
-        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-    }
-    return ext == ".bin";
+    return save_filename(path.filename().string());
 }
 
 bool copy_file_limited(const std::filesystem::path& from, const std::filesystem::path& to, uint64_t& budget) {
@@ -100,10 +96,58 @@ std::filesystem::path app_folder() {
     return g_app_folder;
 }
 
+std::chrono::steady_clock::time_point clock_now() {
+    if (g_clock_override.has_value()) {
+        return *g_clock_override;
+    }
+    return std::chrono::steady_clock::now();
+}
+
+void set_clock_override(std::chrono::steady_clock::time_point now) {
+    g_clock_override = now;
+}
+
+void clear_clock_override() {
+    g_clock_override.reset();
+}
+
+bool save_filename(const std::string& filename) {
+    const auto dot = filename.rfind('.');
+    if (dot == std::string::npos) {
+        return false;
+    }
+    std::string ext = filename.substr(dot);
+    for (char& ch : ext) {
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    }
+    return ext == ".bin";
+}
+
+std::string save_identity_key(const std::vector<std::string>& names) {
+    std::vector<std::string> sorted = names;
+    std::sort(sorted.begin(), sorted.end());
+    std::string key;
+    for (const std::string& name : sorted) {
+        key.append(name);
+        key.push_back('|');
+    }
+    return key;
+}
+
+std::string cached_save_identity(SaveIdentityCache& cache, std::chrono::steady_clock::time_point now, const std::vector<std::string>& names) {
+    if (cache.ready && now - cache.at < std::chrono::seconds(3)) {
+        return cache.key;
+    }
+    cache.key = save_identity_key(names);
+    cache.at = now;
+    cache.ready = true;
+    return cache.key;
+}
+
 std::string save_file_identity() {
-    const auto now = std::chrono::steady_clock::now();
-    if (g_save_identity_ready && now - g_save_identity_at < std::chrono::seconds(3)) {
-        return g_save_identity;
+    const auto now = clock_now();
+    if (g_save_identity.ready && now - g_save_identity.at < std::chrono::seconds(3)) {
+        return g_save_identity.key;
     }
     namespace fs = std::filesystem;
     const fs::path dir = app_folder() / "saves";
@@ -113,29 +157,12 @@ std::string save_file_identity() {
     }
     std::vector<std::string> names;
     for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
-        if (!fs::is_regular_file(it->path(), ec)) {
+        if (!fs::is_regular_file(it->path(), ec) || !save_filename(it->path().filename().string())) {
             continue;
         }
-        std::string ext = it->path().extension().string();
-        for (char& ch : ext) {
-            ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-        }
-        if (ext == ".bin") {
-            names.push_back(it->path().filename().string());
-        }
+        names.push_back(it->path().filename().string());
     }
-    std::string key;
-    if (!names.empty()) {
-        std::sort(names.begin(), names.end());
-        for (const std::string& name : names) {
-            key.append(name);
-            key.push_back('|');
-        }
-    }
-    g_save_identity = key;
-    g_save_identity_at = now;
-    g_save_identity_ready = true;
-    return g_save_identity;
+    return cached_save_identity(g_save_identity, now, names);
 }
 
 void set_disc_path(const std::filesystem::path& path) {
@@ -613,7 +640,7 @@ void tick_autosave() {
         return;
     }
     g_last_autosave = now;
-    g_save_identity_ready = false;
+    g_save_identity.ready = false;
     std::error_code ec;
     std::vector<std::filesystem::path> saves;
     auto consider = [&](const std::filesystem::path& path) {

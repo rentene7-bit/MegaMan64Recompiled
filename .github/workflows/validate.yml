@@ -19,6 +19,21 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  remaster-tests:
+    runs-on: ubuntu-22.04
+    name: ubuntu-22.04 remaster_tests
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.ref }}
+      - name: Install compiler
+        run: sudo apt-get update && sudo apt-get install -y ninja-build cmake clang g++
+      - name: Build and run remaster_tests
+        run: |
+          cmake -DMM64R_REMASTER_TESTS_ONLY=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang -G Ninja -S . -B cmake-build-tests
+          cmake --build cmake-build-tests --target remaster_tests -j "$(nproc)"
+          ./cmake-build-tests/remaster_tests
   build-linux:
     runs-on: ubuntu-22.04
     strategy:

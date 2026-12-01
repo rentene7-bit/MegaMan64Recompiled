@@ -1,5 +1,6 @@
 #include "addons.hpp"
 #include "addon_tools.hpp"
+#include "remaster.hpp"
 
 #include <algorithm>
 #include <array>
@@ -1098,7 +1099,7 @@ void addon_queue_vault_door(const VaultDoor& door) {
     const Lock lock;
     g.vault_door = door;
     g.vault_door_on = true;
-    g.vault_door_since = std::chrono::steady_clock::now();
+    g.vault_door_since = clock_now();
 }
 
 bool addon_peek_vault_door(VaultDoor& door) {
@@ -1117,7 +1118,7 @@ void addon_clear_vault_door() {
 
 bool addon_vault_door_expired() {
     const Lock lock;
-    return g.vault_door_on && std::chrono::steady_clock::now() - g.vault_door_since > std::chrono::milliseconds(500);
+    return g.vault_door_on && clock_now() - g.vault_door_since > std::chrono::milliseconds(500);
 }
 
 bool near_flutter_vault_door(int x, int y, int z) {
@@ -1477,7 +1478,7 @@ void addon_note_vault_sent() {
     const Lock lock;
     if (g.vault_pay_on) {
         g.vault_pay_sent = true;
-        g.vault_pay_sent_at = std::chrono::steady_clock::now();
+        g.vault_pay_sent_at = clock_now();
     }
 }
 
@@ -1494,7 +1495,7 @@ AddonEdit addon_settle_vault(int area, int room) {
     if (!g.vault_pay_on || !g.vault_pay_sent) {
         return edit;
     }
-    if (std::chrono::steady_clock::now() - g.vault_pay_sent_at > std::chrono::seconds(3)) {
+    if (clock_now() - g.vault_pay_sent_at > std::chrono::seconds(3)) {
         clear_vault_pay();
         edit.note = "The vault warp expired.";
         return edit;
