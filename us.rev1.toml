@@ -273,11 +273,13 @@ func = "func_80049948_24D48"
 before_vram = 0x80049948
 text = "remaster_note_boss_bar(rdram, ctx);"
 
-# Player move. a0 is the player, a1/a2/a3 are fwd, vert, and side.
+# Player move. a0 is the object, a1/a2/a3 are fwd, vert, and side.
+# Dash and grapple add to the local step first. The neighbor scale then
+# applies to that step, including the boost.
 [[patches.hook]]
 func = "func_8006FC34_4B034"
 before_vram = 0x8006FC34
-text = "remaster_scale_move(rdram, ctx);"
+text = "remaster_player_motion(rdram, ctx); remaster_scale_move(rdram, ctx);"
 
 # Chest reward. The caller's chest object is still in r16 or r17. Id is s8 at +0xC.
 [[patches.hook]]
