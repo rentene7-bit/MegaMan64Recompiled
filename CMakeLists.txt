@@ -21,6 +21,12 @@ if (WIN32)
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -D_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR")
 endif()
 
+option(MM64R_REMASTER_TESTS_ONLY "Build remaster_tests without the game runtime." OFF)
+if (MM64R_REMASTER_TESTS_ONLY)
+    include(${CMAKE_SOURCE_DIR}/cmake/remaster_tests.cmake)
+    return()
+endif()
+
 if (APPLE)
     enable_language(OBJC OBJCXX)
 endif()
@@ -239,6 +245,7 @@ set (SOURCES
         ${CMAKE_SOURCE_DIR}/src/remaster/ideas.cpp
         ${CMAKE_SOURCE_DIR}/src/remaster/addons.cpp
         ${CMAKE_SOURCE_DIR}/src/remaster/addons_b.cpp
+        ${CMAKE_SOURCE_DIR}/src/remaster/guest_logic.cpp
         ${CMAKE_SOURCE_DIR}/src/remaster/upscale.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/ui_remaster.cpp
 
@@ -509,24 +516,4 @@ endif()
 
 set_property(TARGET MegaMan64Recompiled PROPERTY VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 
-add_executable(remaster_tests
-    ${CMAKE_SOURCE_DIR}/src/remaster/tests/remaster_tests.cpp
-    ${CMAKE_SOURCE_DIR}/src/remaster/tests/ideas_tests.cpp
-    ${CMAKE_SOURCE_DIR}/src/remaster/remaster.cpp
-    ${CMAKE_SOURCE_DIR}/src/remaster/ideas.cpp
-    ${CMAKE_SOURCE_DIR}/src/remaster/disc.cpp
-    ${CMAKE_SOURCE_DIR}/src/remaster/xa.cpp
-    ${CMAKE_SOURCE_DIR}/src/remaster/audio.cpp
-    ${CMAKE_SOURCE_DIR}/src/remaster/upscale.cpp
-    ${CMAKE_SOURCE_DIR}/src/remaster/addons.cpp
-    ${CMAKE_SOURCE_DIR}/src/remaster/addons_b.cpp
-    ${CMAKE_SOURCE_DIR}/src/remaster/tests/addons_tests.cpp
-)
-target_include_directories(remaster_tests PRIVATE ${CMAKE_SOURCE_DIR}/include ${CMAKE_SOURCE_DIR}/src/remaster)
-target_compile_features(remaster_tests PRIVATE cxx_std_20)
-
-add_executable(addons_b_tests
-    ${CMAKE_SOURCE_DIR}/src/remaster/addons_b.cpp
-    ${CMAKE_SOURCE_DIR}/src/remaster/tests/addons_b_tests.cpp)
-target_include_directories(addons_b_tests PRIVATE ${CMAKE_SOURCE_DIR}/include)
-target_compile_features(addons_b_tests PRIVATE cxx_std_20)
+include(${CMAKE_SOURCE_DIR}/cmake/remaster_tests.cmake)
