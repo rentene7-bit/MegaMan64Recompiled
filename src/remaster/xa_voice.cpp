@@ -1,6 +1,8 @@
 #include "xa_voice.hpp"
 
 #include <cctype>
+#include <cerrno>
+#include <cstdlib>
 #include <cstring>
 
 namespace remaster {
@@ -44,19 +46,36 @@ std::string upper_name(std::string name) {
     return name;
 }
 
-void rate_for_stem(const std::string& stem, int& rate, bool& stereo) {
-    /* US layout, used only as a default: XA18 is 18.9 kHz mono, XA37 is
-     * 37.8 kHz stereo. A probed stream can replace this later. */
-    if (stem.find("XA37") != std::string::npos) {
-        rate = 37800;
-        stereo = true;
-        return;
+bool is_xa_name(const std::string& filename) {
+    const std::string name = upper_name(filename);
+    return name.size() >= 3 && name.compare(name.size() - 3, 3, ".XA") == 0;
+}
+
+const DiscFileInfo* find_lba(const std::vector<DiscFileInfo>& files, uint32_t lba) {
+    for (const DiscFileInfo& info : files) {
+        if (info.lba == lba) {
+            return &info;
+        }
     }
-    rate = 18900;
-    stereo = false;
+    return nullptr;
 }
 
 } // namespace
+
+char xa_language_letter(const std::string& filename) {
+    const std::string stem = xa_stem(filename);
+    const std::string name = upper_name(filename);
+    const auto dot = name.find('.');
+    const std::string full = dot == std::string::npos ? name : name.substr(0, dot);
+    if (full.size() < 2 || full.size() != stem.size() + 1) {
+        return 0;
+    }
+    const char lang = full.back();
+    if (lang == 'E' || lang == 'J' || lang == 'F' || lang == 'G' || lang == 'I' || lang == 'P' || lang == 'S') {
+        return lang;
+    }
+    return 0;
+}
 
 uint32_t xa_id_from_bytes(const uint8_t bytes[4], bool big_endian) {
     if (bytes == nullptr) {
@@ -88,14 +107,66 @@ std::string xa_stem(const std::string& filename) {
      * last character only when a digit sits in front of it. */
     if (stem.size() >= 2 && std::isdigit(static_cast<unsigned char>(stem[stem.size() - 2])) != 0) {
         const char lang = stem.back();
-        if (lang == 'E' || lang == 'J' || lang == 'F' || lang == 'G' || lang == 'I' || lang == 'P') {
+        if (lang == 'E' || lang == 'J' || lang == 'F' || lang == 'G' || lang == 'I' || lang == 'P' || lang == 'S') {
             stem.pop_back();
         }
     }
     return stem;
 }
 
-bool xa_catalog_from_exe(const uint8_t* exe, size_t size, const std::vector<DiscFileInfo>& files, XaCatalog& out) {
+char xa_language_for_disc(const std::string& language) {
+    if (language == "english") return 'E';
+    if (language == "japanese") return 'J';
+    if (language == "french") return 'F';
+    if (language == "german") return 'G';
+    if (language == "italian") return 'I';
+    if (language == "spanish") return 'S';
+    return 0;
+}
+
+bool xa_rate_from_sector(const uint8_t raw2352[2352], int& rate_hz, bool& stereo) {
+    if (raw2352 == nullptr || (raw2352[18] & 0x04) == 0) {
+        return false;
+    }
+    stereo = (raw2352[19] & 0x03) == 1;
+    rate_hz = (raw2352[19] & 0x04) ? 18900 : 37800;
+    return true;
+}
+
+bool xa_parse_id(const char* text, uint32_t& id) {
+    if (text == nullptr) {
+        return false;
+    }
+    while (*text == ' ' || *text == '\t' || *text == '"') {
+        text++;
+    }
+    if (*text == '\0') {
+        return false;
+    }
+    char* end = nullptr;
+    errno = 0;
+    const unsigned long value = std::strtoul(text, &end, 0);
+    if (end == text || errno == ERANGE || value > 0xFFFFFFFFul) {
+        return false;
+    }
+    while (*end == ' ' || *end == '\t' || *end == '"') {
+        end++;
+    }
+    if (*end != '\0' && *end != ',' && *end != '}' && *end != ']' && *end != '\n' && *end != '\r') {
+        return false;
+    }
+    id = static_cast<uint32_t>(value);
+    return true;
+}
+
+bool xa_dialogue_pointer_ok(uint32_t pointer, uint8_t opcode) {
+    if (pointer < 0x80000000u || pointer >= 0x80800000u) {
+        return false;
+    }
+    return opcode >= 0x84;
+}
+
+int xa_catalog_from_exe(const uint8_t* exe, size_t size, const std::vector<DiscFileInfo>& files, char language, XaCatalog& out) {
     out = {};
     if (exe == nullptr || size < 0x800u + 32u || std::memcmp(exe, "PS-X EXE", 8) != 0) {
         return false;
@@ -117,7 +188,8 @@ bool xa_catalog_from_exe(const uint8_t* exe, size_t size, const std::vector<Disc
     };
 
     int stored = 0;
-    for (int group = 0; group < 4; ++group) {
+    bool reject = false;
+    for (int group = 0; group < 4 && !reject; ++group) {
         const uint32_t file_row = ptr_at(file_off + static_cast<size_t>(group) * 4u);
         const uint32_t track_row = ptr_at(track_off + static_cast<size_t>(group) * 4u);
         if (file_row == 0 || track_row == 0 || !in_ram(file_row, 4) || !in_ram(track_row, 4)) {
@@ -157,30 +229,21 @@ bool xa_catalog_from_exe(const uint8_t* exe, size_t size, const std::vector<Disc
             if (sector < 0) {
                 continue;
             }
-            std::string matched;
-            uint32_t lba = static_cast<uint32_t>(sector);
-            for (const DiscFileInfo& info : files) {
-                if (info.lba == lba) {
-                    matched = xa_stem(info.name);
-                    break;
-                }
-            }
-            if (!matched.empty()) {
+            const DiscFileInfo* exact = find_lba(files, static_cast<uint32_t>(sector));
+            const bool exact_xa = exact != nullptr && is_xa_name(exact->name);
+            const DiscFileInfo* chosen = exact_xa ? exact : nullptr;
+            if (exact_xa && language != 0 && xa_language_letter(exact->name) != language) {
+                const std::string stem = xa_stem(exact->name);
                 for (const DiscFileInfo& info : files) {
-                    if (xa_stem(info.name) == matched) {
-                        lba = info.lba;
+                    if (!is_xa_name(info.name) || xa_stem(info.name) != stem) {
+                        continue;
+                    }
+                    if (xa_language_letter(info.name) == language) {
+                        chosen = &info;
                         break;
                     }
                 }
             }
-            int rate = 18900;
-            bool stereo = false;
-            rate_for_stem(matched.empty() ? std::string() : matched, rate, stereo);
-            XaCatalog::File& slot = out.groups[group][static_cast<size_t>(file)];
-            slot.lba = lba;
-            slot.rate_hz = rate;
-            slot.stereo = stereo;
-
             size_t track_ptr_off = 0;
             if (!ram_off(t_addr, t_size, size, track_row + static_cast<uint32_t>(file * 4), track_ptr_off, 4)) {
                 continue;
@@ -203,6 +266,33 @@ bool xa_catalog_from_exe(const uint8_t* exe, size_t size, const std::vector<Disc
                     }
                 }
             }
+            bool used = false;
+            for (int track = 0; track < track_count; ++track) {
+                size_t rec_off = 0;
+                if (!ram_off(t_addr, t_size, size, tracks + static_cast<uint32_t>(track * 8), rec_off, 8)) {
+                    break;
+                }
+                const uint32_t start = read_u32(exe + rec_off) & 0x00FFFFFFu;
+                const uint32_t end = read_u32(exe + rec_off + 4) & 0x00FFFFFFu;
+                if (end > start) {
+                    used = true;
+                    break;
+                }
+            }
+            if (!used) {
+                continue;
+            }
+            /* A track that points at a missing file, or at something that is
+             * not .XA, must not be stored as a raw sector. */
+            if (chosen == nullptr) {
+                reject = true;
+                break;
+            }
+            const uint32_t sectors = chosen->bytes == 0 ? 0u : static_cast<uint32_t>((chosen->bytes + 2047u) / 2048u);
+            XaCatalog::File& slot = out.groups[group][static_cast<size_t>(file)];
+            slot.lba = chosen->lba;
+            slot.rate_hz = 37800;
+            slot.stereo = false;
             slot.tracks.resize(static_cast<size_t>(track_count));
             for (int track = 0; track < track_count; ++track) {
                 size_t rec_off = 0;
@@ -215,6 +305,12 @@ bool xa_catalog_from_exe(const uint8_t* exe, size_t size, const std::vector<Disc
                 rec.channel = static_cast<uint8_t>(start >> 24);
                 rec.start_off = start & 0x00FFFFFFu;
                 rec.end_off = end & 0x00FFFFFFu;
+                if (rec.start_off >= sectors) {
+                    continue;
+                }
+                if (rec.end_off > sectors) {
+                    rec.end_off = sectors;
+                }
                 if (rec.end_off <= rec.start_off) {
                     continue;
                 }
@@ -223,8 +319,12 @@ bool xa_catalog_from_exe(const uint8_t* exe, size_t size, const std::vector<Disc
             }
         }
     }
-    out.ok = stored > 0;
-    return out.ok;
+    if (reject || stored == 0) {
+        out = {};
+        return 0;
+    }
+    out.ok = true;
+    return stored;
 }
 
 bool xa_resolve(const XaCatalog& catalog, uint32_t id, XaLine& line) {

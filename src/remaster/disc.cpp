@@ -891,7 +891,11 @@ void load_voice_map(const std::filesystem::path& disc_path, const std::vector<Xa
         if (id_colon == std::string::npos || stream_at == std::string::npos) {
             break;
         }
-        int id = std::atoi(text.c_str() + id_colon + 1);
+        uint32_t id = 0;
+        if (!xa_parse_id(text.c_str() + id_colon + 1, id)) {
+            pos = id_at + 4;
+            continue;
+        }
         auto quote = text.find('"', text.find(':', stream_at) + 1);
         auto end = quote == std::string::npos ? std::string::npos : text.find('"', quote + 1);
         if (quote == std::string::npos || end == std::string::npos) {
@@ -1105,7 +1109,7 @@ std::string boot_file_name(const std::string& boot) {
     return upper_copy(name);
 }
 
-void load_xa_catalog(Image& image, const std::vector<DirectoryRecord>& records, XaCatalog& catalog) {
+void load_xa_catalog(Image& image, const std::vector<DirectoryRecord>& records, XaCatalog& catalog, char language) {
     catalog = {};
     std::vector<DiscFileInfo> infos;
     std::string boot;
@@ -1141,35 +1145,27 @@ void load_xa_catalog(Image& image, const std::vector<DirectoryRecord>& records, 
             }
         }
     }
-    auto try_exe = [&](const DirectoryRecord& rec) {
+    int best = 0;
+    for (const DirectoryRecord& rec : records) {
+        std::string name = upper_copy(rec.name);
+        const auto semi = name.find(';');
+        if (semi != std::string::npos) {
+            name = name.substr(0, semi);
+        }
+        const bool is_boot = !boot.empty() && name == boot;
+        const bool is_exe = name.size() >= 4 && name.compare(name.size() - 4, 4, ".EXE") == 0;
+        if (!is_boot && !is_exe) {
+            continue;
+        }
         const auto bytes = read_file_bytes(image, rec.lba, rec.length);
+        if (bytes.empty()) {
+            continue;
+        }
         XaCatalog parsed;
-        if (!bytes.empty() && xa_catalog_from_exe(bytes.data(), bytes.size(), infos, parsed)) {
+        const int score = xa_catalog_from_exe(bytes.data(), bytes.size(), infos, language, parsed);
+        if (score > best) {
+            best = score;
             catalog = std::move(parsed);
-            return true;
-        }
-        return false;
-    };
-    for (const DirectoryRecord& rec : records) {
-        std::string name = upper_copy(rec.name);
-        const auto semi = name.find(';');
-        if (semi != std::string::npos) {
-            name = name.substr(0, semi);
-        }
-        if (!boot.empty() && name == boot && try_exe(rec)) {
-            return;
-        }
-    }
-    for (const DirectoryRecord& rec : records) {
-        std::string name = upper_copy(rec.name);
-        const auto semi = name.find(';');
-        if (semi != std::string::npos) {
-            name = name.substr(0, semi);
-        }
-        if (name.size() >= 4 && name.compare(name.size() - 4, 4, ".EXE") == 0) {
-            if (try_exe(rec)) {
-                return;
-            }
         }
     }
 }
@@ -1241,7 +1237,7 @@ void load_into(Session& state, const std::filesystem::path& path) {
     state.report.cdda_tracks = static_cast<int>(state.cdda.size());
     if (state.report.loaded && state.image) {
         load_voice_map(path, state.xa, state.voice_map);
-        load_xa_catalog(*state.image, files, state.catalog);
+        load_xa_catalog(*state.image, files, state.catalog, xa_language_for_disc(state.report.language));
     }
     state.report.summary = summary_for(state.report);
 }
@@ -1341,7 +1337,7 @@ int voice_stream_index(int voice_id) {
     return -1;
 }
 
-bool lookup_override(int which, uint32_t id, uint32_t& start_lba, uint32_t& end_lba, uint8_t& channel, int& rate, bool& stereo) {
+bool lookup_override(int which, uint32_t id, uint32_t& start_lba, uint32_t& end_lba, uint8_t& channel, int& rate, bool& stereo, int& stream) {
     Session& state = session_by_index(which);
     std::lock_guard lock(state.mutex);
     auto it = state.voice_map.find(id);
@@ -1353,6 +1349,7 @@ bool lookup_override(int which, uint32_t id, uint32_t& start_lba, uint32_t& end_
     channel = it->second.channel;
     rate = it->second.rate_hz;
     stereo = it->second.stereo;
+    stream = it->second.stream;
     return true;
 }
 

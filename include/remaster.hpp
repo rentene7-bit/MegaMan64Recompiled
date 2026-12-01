@@ -104,8 +104,6 @@ bool play_voice(int id);
  * stop the N64 track, when no disc or table can play the id. */
 bool play_dialogue_id(uint32_t id);
 void stop_voice();
-uint32_t voice_sectors_read();
-uint32_t voice_last_lba();
 bool play_cdda_track(int track_index);
 bool play_cdda_from(int disc_index, int track_index);
 bool voice_active();

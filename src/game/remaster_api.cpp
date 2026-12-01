@@ -222,7 +222,7 @@ extern "C" void remaster_play_voice(uint8_t* rdram, recomp_context* ctx) {
     _return(ctx, remaster::play_voice(_arg<0, s32>(rdram, ctx)) ? 1 : 0);
 }
 
-int64_t moji_work(int32_t arg) {
+static int64_t moji_work(int32_t arg) {
     if (arg >= 0 && arg < 5) {
         return static_cast<int64_t>(static_cast<int32_t>(0x801D8870u + static_cast<uint32_t>(arg) * 0xC4u));
     }
@@ -245,6 +245,10 @@ extern "C" void remaster_xa_line(uint8_t* rdram, recomp_context* ctx) {
     const int32_t pointer = MEM_W(0x6C, work);
     const uint32_t guest = static_cast<uint32_t>(pointer);
     if (guest < 0x80000000u || guest >= 0x80800000u) {
+        return;
+    }
+    const uint8_t opcode = static_cast<uint8_t>(MEM_BU(0, static_cast<int64_t>(static_cast<int32_t>(pointer))));
+    if (!remaster::xa_dialogue_pointer_ok(guest, opcode)) {
         return;
     }
     uint8_t bytes[4];

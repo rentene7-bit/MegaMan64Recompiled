@@ -2,6 +2,7 @@
 #include "remaster_flags.h"
 #include "xa.hpp"
 #include "xa_voice.hpp"
+#include "audio_probe.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -406,6 +407,25 @@ void test_xa_dialogue(const std::filesystem::path& dir) {
     uint8_t be_bytes[4] = {0x00, 0x01, 0x00, 0x00};
     expect(remaster::xa_id_from_bytes(le_bytes, false) == 0x10000u, "little-endian dialogue id");
     expect(remaster::xa_id_from_bytes(be_bytes, true) == 0x10000u, "big-endian dialogue id");
+    uint32_t parsed_id = 1;
+    expect(remaster::xa_parse_id(" 0x64 ", parsed_id) && parsed_id == 100u, "hex voice id");
+    expect(!remaster::xa_parse_id("nope", parsed_id), "a bad voice id is rejected");
+    expect(parsed_id == 100u, "a rejected id does not become zero");
+    expect(remaster::xa_dialogue_pointer_ok(0x800660C0u, 0x9F), "an opcode in RDRAM is a dialogue hook");
+    expect(!remaster::xa_dialogue_pointer_ok(0x1000u, 0x9F), "a pointer outside RDRAM is not a hook");
+    expect(!remaster::xa_dialogue_pointer_ok(0x800660C0u, 0x20), "a glyph byte is not an opcode");
+    uint8_t coding[2352] = {};
+    int sector_rate = 0;
+    bool sector_stereo = true;
+    coding[18] = 0x04;
+    coding[19] = 0x04;
+    expect(remaster::xa_rate_from_sector(coding, sector_rate, sector_stereo), "audio submode has a rate");
+    expect(sector_rate == 18900 && !sector_stereo, "coding 0x04 is 18900 Hz mono");
+    coding[19] = 0x01;
+    expect(remaster::xa_rate_from_sector(coding, sector_rate, sector_stereo), "stereo coding is audio");
+    expect(sector_rate == 37800 && sector_stereo, "coding 0x01 is 37800 Hz stereo");
+    coding[18] = 0;
+    expect(!remaster::xa_rate_from_sector(coding, sector_rate, sector_stereo), "a data sector has no XA rate");
 
     remaster::set_disc_path("");
     expect(!remaster::play_dialogue_id(0x10000u), "no disc does not start xa");
@@ -436,17 +456,54 @@ void test_xa_dialogue(const std::filesystem::path& dir) {
 
     std::vector<remaster::DiscFileInfo> infos{{"XA1806E.XA;1", kXaLba, 3u * 2048u}};
     remaster::XaCatalog catalog;
-    expect(remaster::xa_catalog_from_exe(exe.data(), exe.size(), infos, catalog), "synthetic exe yields a catalog");
+    expect(remaster::xa_catalog_from_exe(exe.data(), exe.size(), infos, 'E', catalog) == 1, "synthetic exe yields one matched track");
     remaster::XaLine line;
     expect(remaster::xa_resolve(catalog, 0x10000u, line), "id resolves");
     expect(line.start_lba == kXaLba + 1 && line.end_lba == kXaLba + 2 && line.channel == 5, "line starts at the offset and stops at the end");
     expect(!remaster::xa_resolve(catalog, 0x20000u, line), "a missing file is not a line");
 
+    remaster::XaCatalog rejected;
+    expect(remaster::xa_catalog_from_exe(exe.data(), exe.size(), {}, 'E', rejected) == 0 && !rejected.ok, "an unmatched file index rejects the catalog");
+    std::vector<remaster::DiscFileInfo> not_xa{{"DATA.BIN;1", kXaLba, 3u * 2048u}};
+    expect(remaster::xa_catalog_from_exe(exe.data(), exe.size(), not_xa, 'E', rejected) == 0 && !rejected.ok, "a non-XA match rejects the catalog");
+    std::vector<remaster::DiscFileInfo> short_xa{{"XA1806E.XA;1", kXaLba, 2048u}};
+    expect(remaster::xa_catalog_from_exe(exe.data(), exe.size(), short_xa, 'E', rejected) == 0, "a track past the file is not a line");
+
+    auto clamped = exe;
+    put_u32_at(clamped, ram(track_rec + 4u), 9u);
+    std::vector<remaster::DiscFileInfo> two_sectors{{"XA1806E.XA;1", kXaLba, 2u * 2048u}};
+    remaster::XaCatalog bounded;
+    expect(remaster::xa_catalog_from_exe(clamped.data(), clamped.size(), two_sectors, 'E', bounded) == 1, "a long track is kept up to the file size");
+    expect(remaster::xa_resolve(bounded, 0x10000u, line) && line.end_lba == kXaLba + 2u, "the end offset is bounded by the file");
+
+    std::vector<remaster::DiscFileInfo> languages{
+        {"XA1806J.XA;1", 90u, 3u * 2048u},
+        {"XA1806F.XA;1", 70u, 3u * 2048u},
+        {"XA1806E.XA;1", kXaLba, 3u * 2048u},
+    };
+    remaster::XaCatalog lang;
+    expect(remaster::xa_catalog_from_exe(exe.data(), exe.size(), languages, 'J', lang) == 1, "japanese disc scores the matched track");
+    expect(remaster::xa_resolve(lang, 0x10000u, line) && line.start_lba == 91u, "japanese remap stays on the J file");
+    expect(remaster::xa_catalog_from_exe(exe.data(), exe.size(), languages, 'E', lang) == 1, "english disc scores the matched track");
+    expect(remaster::xa_resolve(lang, 0x10000u, line) && line.start_lba == kXaLba + 1u, "english does not take the japanese file");
+    expect(remaster::xa_catalog_from_exe(exe.data(), exe.size(), languages, 0, lang) == 1, "an unknown language keeps the table LBA");
+    expect(remaster::xa_resolve(lang, 0x10000u, line) && line.start_lba == kXaLba + 1u, "no language letter means no remap");
+
+    auto bad_exe = exe;
+    put_u32_at(bad_exe, ram(track_rec), (5u << 24) | 0u);
+    put_u32_at(bad_exe, ram(track_rec + 4u), 1u);
+    expect(remaster::xa_catalog_from_exe(bad_exe.data(), bad_exe.size(), infos, 'E', rejected) == 1, "the weaker exe has one track");
+    put_u32_at(exe, ram(track_rec + 8u), (5u << 24) | 0u);
+    put_u32_at(exe, ram(track_rec + 12u), 1u);
+    expect(remaster::xa_catalog_from_exe(exe.data(), exe.size(), infos, 'E', catalog) == 2, "the better exe scores both tracks");
+
     std::filesystem::create_directories(dir);
-    const std::string boot = "BOOT = cdrom:\\MAIN.EXE;1\n";
+    const std::string boot = "BOOT = cdrom:\\BAD.EXE;1\n";
     const uint32_t exe_sectors = static_cast<uint32_t>((exe.size() + 2047u) / 2048u);
     const uint32_t exe_lba = 20;
-    const uint32_t sectors = kXaLba + 3u;
+    const uint32_t bad_lba = kXaLba + 3u;
+    const uint32_t sectors = bad_lba + exe_sectors;
+    expect(exe_lba + exe_sectors <= kXaLba && sectors < 75u, "the synthetic image keeps both executables and the XA file apart");
     std::vector<uint8_t> logical(sectors * 2048u, 0);
     auto sector = [&](uint32_t index) { return logical.data() + index * 2048u; };
     uint8_t* pvd = sector(16);
@@ -460,9 +517,11 @@ void test_xa_dialogue(const std::filesystem::path& dir) {
     uint8_t* listing = sector(18);
     listing += write_record(listing, 19, static_cast<uint32_t>(boot.size()), false, "SYSTEM.CNF;1");
     listing += write_record(listing, exe_lba, static_cast<uint32_t>(exe.size()), false, "MAIN.EXE;1");
-    write_record(listing, kXaLba, 3u * 2048u, false, "XA1806E.XA;1");
+    listing += write_record(listing, kXaLba, 3u * 2048u, false, "XA1806E.XA;1");
+    write_record(listing, bad_lba, static_cast<uint32_t>(bad_exe.size()), false, "BAD.EXE;1");
     std::memcpy(sector(19), boot.data(), boot.size());
     std::memcpy(sector(exe_lba), exe.data(), exe.size());
+    std::memcpy(sector(bad_lba), bad_exe.data(), bad_exe.size());
 
     std::vector<uint8_t> bin(logical.size() / 2048u * 2352u, 0);
     for (uint32_t i = 0; i < sectors; i++) {
@@ -486,6 +545,8 @@ void test_xa_dialogue(const std::filesystem::path& dir) {
             group[16] = nibble;
         }
     }
+    /* Long enough that the mixes below do not run the track off the end. */
+    bin.resize(bin.size() + 320u * 2352u, 0);
     const auto bin_path = dir / "xa.bin";
     const auto cue_path = dir / "xa.cue";
     {
@@ -497,16 +558,25 @@ void test_xa_dialogue(const std::filesystem::path& dir) {
         cue << "FILE \"xa.bin\" BINARY\n";
         cue << "  TRACK 01 MODE2/2352\n";
         cue << "    INDEX 01 00:00:00\n";
+        cue << "  TRACK 02 AUDIO\n";
+        cue << "    INDEX 01 00:00:" << (sectors < 10 ? "0" : "") << sectors << "\n";
     }
     {
         std::ofstream map(dir / "voice_map.json");
         map << "{ \"id\": 99, \"stream\": \"XA1806\", \"channel\": 5, \"start\": 2, \"end\": 3 }\n";
+        map << "{ \"id\": \"0x64\", \"stream\": \"XA1806\", \"channel\": 5, \"start\": 2, \"end\": 3 }\n";
+        map << "{ \"id\": \"nope\", \"stream\": \"XA1806\", \"channel\": 5, \"start\": 2, \"end\": 3 }\n";
     }
-    (void)exe_sectors;
     remaster::set_disc_path(cue_path);
     const remaster::DiscReport& report = remaster::disc_report();
     expect(report.loaded, "xa cue loads: " + report.summary);
+    expect(report.cdda_tracks == 1, "the cue has one audio track");
+    remaster::set_ps1_music_enabled(true);
+    expect(remaster::play_cdda_from(0, 0), "cdda starts on its own playback");
+    expect(remaster::music_active(), "music is playing before the line");
     expect(remaster::play_dialogue_id(0x10000u), "table id starts playback");
+    expect(remaster::voice_rate_hz() == 18900, "the sector coding byte sets 18900 Hz");
+    expect(remaster::music_active(), "starting a line does not stop cdda");
     std::vector<float> mix(12000 * 2, 0.0f);
     remaster::set_output_gain(1.0f);
     remaster::mix_audio(mix.data(), 12000, 18900);
@@ -521,11 +591,56 @@ void test_xa_dialogue(const std::filesystem::path& dir) {
     expect(remaster::play_dialogue_id(0x10000u), "the same line does not restart");
     expect(remaster::voice_sectors_read() == read_before, "a second start leaves the cursor alone");
     remaster::stop_voice();
-    expect(!remaster::voice_active(), "closing the box stops xa");
+    expect(!remaster::voice_active(), "closing the box stops the dialogue line");
+    expect(!remaster::voice_is_dialogue(), "the finished line id is cleared");
+    expect(remaster::music_active(), "closing the box leaves cdda playing");
+    expect(remaster::play_dialogue_id(0x10000u), "the same id can play again after the box closes");
+    remaster::stop_voice();
+    expect(remaster::play_dialogue_id(0x40010000u), "the loop bit still starts the span");
+    std::vector<float> long_mix(48000 * 2, 0.0f);
+    remaster::mix_audio(long_mix.data(), 48000, 18900);
+    expect(remaster::voice_sectors_read() == 1u, "the loop bit does not repeat the span");
+    expect(remaster::music_active(), "a looped line still leaves cdda playing");
+    remaster::stop_voice();
     expect(remaster::play_dialogue_id(99u), "voice_map override plays its span");
+    expect(remaster::voice_stream_playing() == 0, "the override remembers its stream");
     remaster::mix_audio(mix.data(), 12000, 18900);
     expect(remaster::voice_last_lba() == kXaLba + 2u, "override starts at its own offset");
+    remaster::stop_voice();
+    expect(remaster::play_dialogue_id(100u), "a hex voice_map id plays");
+    expect(!remaster::play_dialogue_id(0u), "a bad voice_map id is not inserted as zero");
     expect(!remaster::play_dialogue_id(0x00FF0000u), "an id outside the table does not play");
+    remaster::stop_voice();
+    expect(remaster::play_voice(0), "a whole-file voice line starts");
+    expect(remaster::voice_active() && !remaster::voice_is_dialogue(), "play_voice is not a dialogue line");
+    expect(remaster::voice_stream_playing() == 0, "play_voice records the stream index");
+    remaster::stop_voice();
+    expect(remaster::voice_active(), "stop_voice leaves a play_voice line running");
+    expect(remaster::music_active(), "stop_voice leaves cdda running");
+    remaster::stop_ps1_audio();
+    remaster::set_ps1_music_enabled(false);
+}
+
+void test_dialogue_hooks() {
+    std::ifstream in("us.rev1.toml");
+    expect(static_cast<bool>(in), "us.rev1.toml is readable from the repo root");
+    if (!in) {
+        return;
+    }
+    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    auto count = [&](const std::string& needle) {
+        int found = 0;
+        size_t pos = 0;
+        while ((pos = text.find(needle, pos)) != std::string::npos) {
+            found++;
+            pos += needle.size();
+        }
+        return found;
+    };
+    expect(count("func = \"func_80061724_3CB24\"") == 1, "one hook on func_80061724");
+    expect(count("func = \"func_80061798_3CB98\"") == 1, "one hook on func_80061798");
+    expect(count("before_vram = 0x80061724") == 1, "func_80061724 has one entry address");
+    expect(count("before_vram = 0x80061798") == 1, "func_80061798 has one entry address");
 }
 
 void test_autosave(const std::filesystem::path& dir) {
@@ -551,6 +666,7 @@ int main() {
     test_xa_and_spu();
     test_disc_and_audio(dir);
     test_xa_dialogue(dir / "lines");
+    test_dialogue_hooks();
     test_chd(dir);
     test_presentation();
     test_autosave(dir / "app");
