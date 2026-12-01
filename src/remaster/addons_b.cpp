@@ -1,4 +1,5 @@
 #include "remaster_addons.hpp"
+#include "addon_feedback.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -226,7 +227,10 @@ const char* kJunk[] = {
 
 } // namespace
 
-void reset() { g = State{}; }
+void reset() {
+    g = State{};
+    addon_feedback_reset();
+}
 
 void set_tool_hooks(ToolHooks hooks) { g.tools = hooks; }
 ToolHooks tool_hooks() { return g.tools; }
@@ -586,6 +590,8 @@ bool sunken_area(int area) {
 void note_underwater(int area, int room, bool coolant) {
     g.sunken = sunken_room(area, room);
     if (g.sunken && coolant) g.water_gear = true;
+    const char* line = g.water_gear ? "Sunken rooms. Water gear is on." : "Sunken rooms. Movement is slow.";
+    addon_feedback_edge(24, kSeWater, line, g.sunken);
 }
 bool underwater() { return g.sunken; }
 
@@ -690,6 +696,7 @@ int mimic_pending_z() { return g.mimic_z; }
 void note_mimic_placed(int slot) {
     g.mimic_pull = false;
     g.mimic_slot = slot;
+    addon_feedback(28, kSeAlert, "Mimic chest woke a fighter.");
 }
 int mimic_slot() { return g.mimic_slot; }
 void note_mimic_alive(bool alive) {
@@ -701,6 +708,7 @@ void note_mimic_kill() {
     if (g.mimic_slot < 0) return;
     g.mimic_defeated = true;
     g.mimic_slot = -1;
+    addon_feedback(28, kSeShot, "Mimic defeated.");
     /* The chest function still grants 0x44B. Its contents are not a key item
      * (mimic_reward_is_key_item) and are not listed in this tree, so they are
      * not replayed here. */
@@ -741,6 +749,7 @@ CastUpdate update_cast(bool on_shore, uint16_t pressed, uint16_t held, uint16_t 
         g.casting = true;
         g.cast_time = 0;
         update.started = true;
+        addon_feedback(41, kSeFish, "Line cast.");
         return update;
     }
     if (!g.casting) return update;
@@ -750,6 +759,8 @@ CastUpdate update_cast(bool on_shore, uint16_t pressed, uint16_t held, uint16_t 
         update.finished = true;
         g.casting = false;
         g.fish_done = true;
+        std::string line = std::string("Caught ") + update.caught.name + ".";
+        addon_feedback(41, kSeZenny, line.c_str(), true);
     }
     return update;
 }
@@ -980,7 +991,12 @@ void on_world(int area_id, int entrance, int play_frames) {
         if (!g.rival_paid) {
             const RaceResult result = finish_race(g.rival_time, 45.0, 1000);
             g.rival_won = result.won;
-            if (result.won) g.rival_paid = true;
+            if (result.won) {
+                g.rival_paid = true;
+                addon_feedback(32, kSeZenny, "Rival digger paid 1000 zenny.");
+            } else {
+                addon_feedback(32, kSeAlert, "The rival digger beat the clock.");
+            }
         }
         g.rival_on = false;
     } else if (changed && area_id == 0x1A && !g.rival_on && !g.rival_paid) {
@@ -989,9 +1005,15 @@ void on_world(int area_id, int entrance, int play_frames) {
         g.rival_area = area_id;
     }
     if (area_id == 0x1B) {
-        if (g.tools.grapple) add_flutter_part(1);
-        if (g.tools.sonar) add_flutter_part(2);
-        if (g.tools.fusion) add_flutter_part(3);
+        RefitPart parts[3];
+        if (g.tools.grapple) parts[0] = add_flutter_part(1);
+        if (g.tools.sonar) parts[1] = add_flutter_part(2);
+        if (g.tools.fusion) parts[2] = add_flutter_part(3);
+        if (parts[0].added || parts[1].added || parts[2].added) {
+            addon_feedback(37, kSePart, parts[0].lab || parts[1].lab || parts[2].lab
+                ? "Flutter lab is open."
+                : "Flutter took a refit part.");
+        }
     }
     if (area_id == 0x1A && (changed || room_changed)) {
         g.mirror_dirty = true;
@@ -1011,6 +1033,7 @@ void on_world(int area_id, int entrance, int play_frames) {
         g.titan_fought = true;
         g.titan_alive = true;
         g.titan_hp = 120;
+        addon_feedback(31, kSeAlert, "A roaming titan is due.");
     }
 }
 int room_serial() { return g.room_serial; }

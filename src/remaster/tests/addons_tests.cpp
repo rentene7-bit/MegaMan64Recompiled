@@ -1,4 +1,5 @@
 #include "addons.hpp"
+#include "addon_feedback.hpp"
 #include "addon_tools.hpp"
 
 #include <iostream>
@@ -457,6 +458,34 @@ int run_addon_tests() {
     addon_bind_story("slot-a.bin|");
     AddonEdit restored = addon_command(AddonVerb::OpenVault, AddonId::Vaults, world);
     expect(restored.note.find("Waiting") != std::string::npos, "the marked save still has its ping");
+
+    addon_reset();
+    world = rich();
+    world.area = 0x13;
+    addon_command(AddonVerb::FindJunk, AddonId::Sonar, world);
+    addon_command(AddonVerb::Build, AddonId::Sonar, world);
+    addon_feedback_reset();
+    AddonEdit pinged = addon_command(AddonVerb::Ping, AddonId::Sonar, world);
+    expect(pinged.note.find("marked") != std::string::npos, "sonar ping still marks a vault");
+    expect(addon_feedback_line().find("Sonar marked") != std::string::npos, "sonar ping is on the addon hud");
+    int se = -1;
+    expect(addon_feedback_take_se(se) && se == kSePing, "sonar ping queues MusStartEffect index 1");
+
+    addon_reset();
+    world = rich();
+    addon_command(AddonVerb::FindJunk, AddonId::Dash, world);
+    addon_command(AddonVerb::Build, AddonId::Dash, world);
+    addon_command(AddonVerb::UseGear, AddonId::Dash, world);
+    expect(!addon_feedback_take_se(se), "dash does not take a cue");
+    expect(addon_feedback_line().empty(), "dash does not write the addon hud");
+
+    addon_reset();
+    world = rich();
+    addon_command(AddonVerb::FindJunk, AddonId::Grapple, world);
+    addon_command(AddonVerb::Build, AddonId::Grapple, world);
+    addon_command(AddonVerb::UseGear, AddonId::Grapple, world);
+    expect(!addon_feedback_take_se(se), "grapple does not take a cue");
+    expect(addon_feedback_line().empty(), "grapple does not write the addon hud");
 
     return g_failed;
 }
