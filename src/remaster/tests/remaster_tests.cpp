@@ -1,5 +1,6 @@
 #include "remaster.hpp"
 #include "remaster_flags.h"
+#include "life_gauge.h"
 #include "xa.hpp"
 
 #include <cstdint>
@@ -355,6 +356,12 @@ void test_presentation() {
     const int deck = remaster::widescreen_scale_q8(1280.0f / 800.0f);
     expect(deck < 256 && deck > 128, "1280x800 widens the view");
     expect(remaster::widescreen_scale_q8(32.0f / 9.0f) == 128, "ultrawide fov is capped");
+
+    int gauge_frame = -1;
+    expect(life_gauge_accept_draw(0, &gauge_frame), "the first submit in a frame draws the life gauge");
+    expect(!life_gauge_accept_draw(0, &gauge_frame), "the walking state does not append a second life gauge");
+    expect(!life_gauge_accept_draw(0, &gauge_frame), "a third submit in that frame is dropped");
+    expect(life_gauge_accept_draw(1, &gauge_frame), "the next rendered frame draws the life gauge once");
 
     uint8_t matrix[64] = {};
     int16_t xx = 1;

@@ -3,6 +3,7 @@
 #include "ui_patches.h"
 #include "gfx_patches.h"
 #include "common_structs.h"
+#include "life_gauge.h"
 
 static U32ValueHashmapHandle recompUIMap;
 static _Bool recompUIMapInitialized = 0;
@@ -337,6 +338,17 @@ RECOMP_PATCH void func_80048C7C_2407C(void) {
     BossHealthBarData *bossPtr;
     BossHealthBarData *bossPtr2;
     s32 bossIndex;
+    /* func_8003C208 always submits the gauge. Once the player is walking,
+     * func_8003D128 and func_8003D8AC submit it again. Each call appends a
+     * full copy, so the left edge shows the overlapping extras. The frame
+     * after a cutscene has not entered those states yet, so it shows one.
+     * D_801BC17C advances when the frame is drawn. */
+    static s32 s_life_gauge_frame = -1;
+    int life_gauge_frame = s_life_gauge_frame;
+    if (!life_gauge_accept_draw(D_801BC17C_19757C, &life_gauge_frame)) {
+        return;
+    }
+    s_life_gauge_frame = life_gauge_frame;
 
     func_80049204_24604(&D_801BC684_197A84);
 
