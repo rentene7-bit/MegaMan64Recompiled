@@ -27,7 +27,14 @@ constexpr std::u8string_view sound_filename = u8"sound.json";
 
 constexpr auto res_default            = ultramodern::renderer::Resolution::Auto;
 constexpr auto hr_default             = ultramodern::renderer::HUDRatioMode::Clamp16x9;
+#if defined(_WIN32)
+/* Automatic asks RT64 to pick an API, and on Windows that pick is D3D12.
+ * A missing graphics.json therefore starts on Vulkan. An explicit D3D12
+ * choice is still loaded below. */
+constexpr auto api_default            = ultramodern::renderer::GraphicsApi::Vulkan;
+#else
 constexpr auto api_default            = ultramodern::renderer::GraphicsApi::Auto;
+#endif
 constexpr auto ar_default             = ultramodern::renderer::AspectRatio::Expand;
 constexpr auto msaa_default           = ultramodern::renderer::Antialiasing::MSAA2X;
 constexpr auto rr_default             = ultramodern::renderer::RefreshRate::Display;

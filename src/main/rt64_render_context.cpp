@@ -287,7 +287,14 @@ zelda64::renderer::RT64Context::RT64Context(uint8_t* rdram, ultramodern::rendere
             app->userConfig.graphicsAPI = RT64::UserConfiguration::GraphicsAPI::Metal;
             break;
         case ultramodern::renderer::GraphicsApi::Auto:
+#if defined(_WIN32)
+            /* RT64's Automatic choice selects D3D12. That path faults in
+             * amdxc64.dll on current AMD Windows drivers. Auto uses Vulkan.
+             * The D3D12 case above is unchanged. */
+            app->userConfig.graphicsAPI = RT64::UserConfiguration::GraphicsAPI::Vulkan;
+#else
             app->userConfig.graphicsAPI = RT64::UserConfiguration::GraphicsAPI::Automatic;
+#endif
             break;
     }
 
