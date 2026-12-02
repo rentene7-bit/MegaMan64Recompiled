@@ -184,13 +184,86 @@ func = "func_8002E8FC_9CFC"
 before_vram = 0x8002ED7C
 text =	"rect_aspect_auto(rdram, ctx);"
 
+# Buster shot init. r2 is the halfword about to be stored at shot+0x1A.
+# 0x4208 is the light shot and 0x6208 is the heavy one already in this function.
+[[patches.hook]]
+func = "func_8007B814_56C14"
+before_vram = 0x8007BA00
+text = "remaster_shot_spawn(rdram, ctx);"
+
+# Shot hit path. r2 is shot+0x3 before sltiu. Zero keeps the shot alive.
+[[patches.hook]]
+func = "func_8007BA60_56E60"
+before_vram = 0x8007BD3C
+text = "remaster_shot_hit(rdram, ctx);"
+
+# Scene manager compare. r16 is the requested area, r2 is the loaded area.
+# A mismatch reloads the current ruin. The area byte is not written.
+[[patches.hook]]
+func = "func_80073510_4E910"
+before_vram = 0x80073558
+text = "remaster_scene_reload(rdram, ctx);"
+
+# Research warp menu. No-ops unless the binary is built with MM64R_RESEARCH.
+# Pad fill is func_80028C14. Clearing happens at the start of the copy into
+# the action word, which is the first reader after that fill.
+[[patches.hook]]
+func = "func_80032D70_E170"
+before_vram = 0x80032D70
+text = "remaster_warp_pad(rdram, ctx);"
+
+[[patches.hook]]
+func = "func_8003C208_17608"
+before_vram = 0x8003C208
+text = "remaster_warp_frame(rdram, ctx);"
+
+[[patches.hook]]
+func = "func_8006033C_3B73C"
+before_vram = 0x8006033C
+text = "remaster_warp_flag_test(rdram, ctx);"
+
+[[patches.hook]]
+func = "func_8006036C_3B76C"
+before_vram = 0x8006036C
+text = "remaster_warp_flag_set(rdram, ctx);"
+
+# MusStartSong. a0 is the song the game is about to start. Record that pointer
+# so a found disc can replay a track the game already used.
+[[patches.hook]]
+func = "func_8008A7D0_65BD0"
+before_vram = 0x8008A7D0
+text = "remaster_note_song(rdram, ctx);"
+
 # Player object is a0. Record it and its live HP at +0x6E.
 [[patches.hook]]
 func = "func_80069A64_44E64"
 before_vram = 0x80069A64
-text = "remaster_note_player_ctx(rdram, ctx);"
+text = "remaster_note_player_ctx(rdram, ctx); remaster_addons_on_player(rdram, ctx);"
 
-# Generic hurt: r16 is the victim, r17 is the damage after defense, HP is at +0x6E.
+# Enemy list update. HP diffs here are the hits the player-only hurt function never sees.
+[[patches.hook]]
+func = "func_8004BFB0_273B0"
+before_vram = 0x8004BFB0
+text = "remaster_enemy_pool(rdram, ctx);"
+
+# While a decoy is out, aim helpers that point at player+0x14 (0x802049C4) point at the decoy.
+[[patches.hook]]
+func = "func_8004F820_2AC20"
+before_vram = 0x8004F820
+text = "remaster_retarget_player(rdram, ctx);"
+
+[[patches.hook]]
+func = "func_8004EC38_2A038"
+before_vram = 0x8004EC38
+text = "remaster_retarget_player(rdram, ctx);"
+
+[[patches.hook]]
+func = "func_8004DDE8_291E8"
+before_vram = 0x8004DDE8
+text = "remaster_retarget_player(rdram, ctx);"
+
+# Player hurt only. r16 is the victim, r17 is the damage after defense, HP is at +0x6E.
+# This function is called from the player update, not for enemy HP.
 [[patches.hook]]
 func = "func_8006E838_49C38"
 before_vram = 0x8006E9E0
@@ -206,6 +279,20 @@ text = "remaster_scale_damage(rdram, ctx);"
 func = "func_80049948_24D48"
 before_vram = 0x80049948
 text = "remaster_note_boss_bar(rdram, ctx);"
+
+# Player move. a0 is the object, a1/a2/a3 are fwd, vert, and side.
+# Dash and grapple add to the local step first. The neighbor scale then
+# applies to that step, including the boost.
+[[patches.hook]]
+func = "func_8006FC34_4B034"
+before_vram = 0x8006FC34
+text = "remaster_player_motion(rdram, ctx); remaster_scale_move(rdram, ctx);"
+
+# Chest reward. The caller's chest object is still in r16 or r17. Id is s8 at +0xC.
+[[patches.hook]]
+func = "func_80069754_44B54"
+before_vram = 0x80069754
+text = "remaster_chest_reward(rdram, ctx);"
 
 # Printer countdown at +0x4. The next instruction subtracts 1. Subtract 2 here
 # so a glyph delay and the 5 / 29 pauses all shrink by about 3x.
@@ -251,6 +338,27 @@ text = "remaster_shrink_wait_pre(rdram, ctx);"
 func = "func_8006331C_3E71C"
 before_vram = 0x800633AC
 text = "remaster_shrink_wait(rdram, ctx);"
+
+# Opcode 0x8F (table 0x800B07BC, index opcode-0x84). func_80062338 reads the
+# next 4 bytes little-endian at 0x80062364 and passes that word to func_80036B1C.
+# 0xD7 (func_800660C0) and 0xDD (func_800667C4) are other slots: they add 5 to
+# +0x6C and do not load an id. The dispatcher jalr's one slot, so they do not
+# run for this opcode.
+[[patches.hook]]
+func = "func_80062338_3D738"
+before_vram = 0x80062338
+text = "remaster_xa_line(rdram, ctx);"
+
+# Closing a dialogue box stops the XA line. Text-speed hooks are unchanged.
+[[patches.hook]]
+func = "func_80061724_3CB24"
+before_vram = 0x80061724
+text = "remaster_xa_stop(rdram, ctx);"
+
+[[patches.hook]]
+func = "func_80061798_3CB98"
+before_vram = 0x80061798
+text = "remaster_xa_stop(rdram, ctx);"
 
 #Disable texture LOD
 [[patches.instruction]]

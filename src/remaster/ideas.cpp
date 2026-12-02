@@ -1,5 +1,6 @@
 #include "disc_internal.hpp"
 #include "remaster.hpp"
+#include "remaster_addons.hpp"
 #include "upscale.hpp"
 
 #include <algorithm>
@@ -382,11 +383,26 @@ bool lock_on_move_enabled() { return true; }
  * big-endian halfword, index N is bit (15 - N). 0x8000 is only index 0,
  * the always-on buster flag. 0xBFFC is index 0 plus specials 2..13. Index 1
  * is the Mega Buster and is not a special. */
+uint16_t weapon_ownership_bit(int index) {
+    if (index < 0 || index > 15) {
+        return 0;
+    }
+    return static_cast<uint16_t>(0x8000u >> index);
+}
+
+int weapon_scene_flag(int index) {
+    return kWeaponFlagOrigin + index;
+}
+
+uint16_t weapon_half_from_scene_bytes(uint8_t high, uint8_t low) {
+    return static_cast<uint16_t>((static_cast<unsigned>(high) << 8) | low);
+}
+
 bool special_weapon_owned(uint16_t owned, int index) {
     if (index < 2 || index > 13) {
         return false;
     }
-    return (owned & static_cast<uint16_t>(0x8000u >> index)) != 0;
+    return (owned & weapon_ownership_bit(index)) != 0;
 }
 
 int next_owned_special(uint16_t owned, int current, int delta) {
@@ -573,6 +589,7 @@ std::string livesplit_xml() {
 }
 
 void tick_frame(double dt_seconds) {
+    addons::tick(dt_seconds);
     if (g_run && !g_loading.load() && !photo_mode()) {
         g_run_seconds += std::clamp(dt_seconds, 0.0, 0.1) * (game_speed_percent() / 100.0);
     }

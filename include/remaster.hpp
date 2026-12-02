@@ -1,6 +1,7 @@
 #ifndef REMASTER_HPP
 #define REMASTER_HPP
 
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -58,6 +59,20 @@ struct TexturePackCandidate {
 
 void set_app_folder(const std::filesystem::path& folder);
 std::filesystem::path app_folder();
+/* Sorted names of the saves directory's .bin files. Empty when that folder has no save.
+ * A result is reused for 3 seconds so a directory scan does not run every player tick. */
+std::string save_file_identity();
+bool save_filename(const std::string& filename);
+std::string save_identity_key(const std::vector<std::string>& names);
+struct SaveIdentityCache {
+    std::string key;
+    std::chrono::steady_clock::time_point at{};
+    bool ready = false;
+};
+std::string cached_save_identity(SaveIdentityCache& cache, std::chrono::steady_clock::time_point now, const std::vector<std::string>& names);
+std::chrono::steady_clock::time_point clock_now();
+void set_clock_override(std::chrono::steady_clock::time_point now);
+void clear_clock_override();
 
 void set_disc_path(const std::filesystem::path& path);
 std::filesystem::path disc_path();
@@ -99,6 +114,11 @@ bool scale_projection_matrix(void* mtx64, int scale_q8);
 WindowFit fit_window_to_display(int desired_w, int desired_h, int display_w, int display_h);
 
 bool play_voice(int id);
+/* Packed XA id from moji opcode 0x8F. The four bytes are little-endian.
+ * Returns false, and does not stop the N64 track, when no disc or table
+ * can play the id. */
+bool play_dialogue_id(uint32_t id);
+void stop_voice();
 bool play_cdda_track(int track_index);
 bool play_cdda_from(int disc_index, int track_index);
 bool voice_active();
@@ -107,6 +127,7 @@ void set_output_gain(float gain);
 void mix_audio(float* interleaved_stereo, size_t frames, uint32_t sample_rate);
 
 void tick_autosave();
+void request_field_save();
 void tick_frame(double dt_seconds);
 
 std::vector<TexturePackCandidate> select_texture_packs(std::vector<TexturePackCandidate> packs, uint64_t budget_bytes);
@@ -198,7 +219,13 @@ std::string audio_language_summary();
 int voice_disc_index();
 
 bool lock_on_move_enabled();
-/* Owned-weapon halfword at 0x80205640. Index 2..13 are the specials. */
+/* Owned-weapon halfword at 0x80205640. Scene flag 0x4C0+index, MSB-first.
+ * Index N is bit (15-N). Index 1 is the Mega Buster and is not a special. */
+constexpr uint32_t kWeaponGuest = 0x80205640u;
+constexpr int kWeaponFlagOrigin = 0x4C0;
+uint16_t weapon_ownership_bit(int index);
+int weapon_scene_flag(int index);
+uint16_t weapon_half_from_scene_bytes(uint8_t high, uint8_t low);
 bool special_weapon_owned(uint16_t owned, int index);
 /* Next owned special in that direction, or -1 when none is owned. */
 int next_owned_special(uint16_t owned, int current, int delta);

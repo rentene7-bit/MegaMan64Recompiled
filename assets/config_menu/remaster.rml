@@ -53,10 +53,20 @@
                             <label class="config-option__tab-label" for="remaster_comfort_on">On</label>
                         </div>
                     </div>
+                    <div class="config-option" data-event-mouseover="set_cur_config_index(28)">
+                        <label class="config-option__title">Add-ons</label>
+                        <label>{{addon_menu}}</label>
+                        <div class="config-option__list">
+                            <button class="nav-vert" onclick="addon_prev">Previous</button>
+                            <button class="nav-vert" onclick="addon_next">Next</button>
+                            <button class="nav-vert" onclick="addon_build">Build</button>
+                            <button class="nav-vert" onclick="addon_action">Action</button>
+                        </div>
+                    </div>
                 </div>
                 <div class="config__wrapper">
                     <p data-if="cur_config_index == 20">
-                        A loaded disc can be indexed for XA voices, but the dialogue hook does not yet pass a voice id, so spoken lines stay on the N64 track. No synthesized actor voices are created.
+                        Dialogue opcodes that carry a voice id play that line from your own disc. The id's byte order still needs a play-test, and a missing disc or id leaves the N64 track alone. No synthesized actor voices are created.
                     </p>
                     <p data-if="cur_config_index == 21">
                         Easy makes a hit on you three quarters of the original. Hard does not raise that hit, and hits on other actors are not scaled. Normal leaves the hit alone.
@@ -69,6 +79,9 @@
                     </p>
                     <p data-if="cur_config_index == 25">
                         Advances fades twice as fast, 8 steps instead of 4. It does not change reverb or voices.
+                    </p>
+                    <p data-if="cur_config_index == 28">
+                        Previous and Next pick an add-on. Build pays zenny when the junk is recorded. Action pings, fuses, or steps a built Deep Gate. Choosing Vaults and pressing Action does not open one. Grapple can still request a marked vault, and the zenny waits until that room loads.
                     </p>
                 </div>
             </div>

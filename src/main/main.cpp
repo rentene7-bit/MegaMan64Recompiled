@@ -713,13 +713,28 @@ int main(int argc, char** argv) {
     REGISTER_FUNC(remaster_set_cutscene_active);
     REGISTER_FUNC(remaster_consume_cutscene_skip);
     REGISTER_FUNC(remaster_play_voice);
+    REGISTER_FUNC(remaster_xa_line);
+    REGISTER_FUNC(remaster_xa_stop);
     REGISTER_FUNC(remaster_text_pointer);
     REGISTER_FUNC(remaster_shrink_wait);
     REGISTER_FUNC(remaster_shrink_wait_pre);
     REGISTER_FUNC(remaster_note_player);
     REGISTER_FUNC(remaster_note_player_ctx);
+    REGISTER_FUNC(remaster_player_motion);
     REGISTER_FUNC(remaster_scale_damage);
+    REGISTER_FUNC(remaster_enemy_pool);
+    REGISTER_FUNC(remaster_retarget_player);
     REGISTER_FUNC(remaster_note_boss_bar);
+    REGISTER_FUNC(remaster_addons_on_player);
+    REGISTER_FUNC(remaster_scale_move);
+    REGISTER_FUNC(remaster_chest_reward);
+    REGISTER_FUNC(remaster_shot_spawn);
+    REGISTER_FUNC(remaster_shot_hit);
+    REGISTER_FUNC(remaster_scene_reload);
+    REGISTER_FUNC(remaster_warp_pad);
+    REGISTER_FUNC(remaster_warp_frame);
+    REGISTER_FUNC(remaster_warp_flag_test);
+    REGISTER_FUNC(remaster_warp_flag_set);
     REGISTER_FUNC(recomp_get_camera_inputs);
     //REGISTER_FUNC(recomp_get_target_framerate);
     //REGISTER_FUNC(recomp_get_autosave_enabled);
@@ -830,6 +845,9 @@ int main(int argc, char** argv) {
         .message_queue_control = {},
     };
 
+#ifdef MM64R_RESEARCH
+    mm64r::install_quit_signals();
+#endif
     recomp::start(cfg);
 
     NFD_Quit();

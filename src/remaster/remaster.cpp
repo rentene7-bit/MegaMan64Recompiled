@@ -1,6 +1,11 @@
+#include "addons.hpp"
 #include "disc_internal.hpp"
 #include "remaster.hpp"
+#include "remaster_addons.hpp"
 #include "remaster_flags.h"
+#ifdef MM64R_RESEARCH
+#include "research.hpp"
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -9,6 +14,7 @@
 #include <cstdint>
 #include <cstring>
 #include <fstream>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -16,6 +22,8 @@ namespace remaster {
 namespace {
 
 std::filesystem::path g_app_folder;
+SaveIdentityCache g_save_identity;
+std::optional<std::chrono::steady_clock::time_point> g_clock_override;
 std::atomic<int> g_draw_distance{static_cast<int>(DrawDistance::Off)};
 std::atomic<int> g_texture_budget{static_cast<int>(TextureBudget::Mb512)};
 std::atomic<bool> g_ps1_music{false};
@@ -45,11 +53,7 @@ uint64_t directory_bytes(const std::filesystem::path& path, int depth, int& file
 }
 
 bool is_save_name(const std::filesystem::path& path) {
-    std::string ext = path.extension().string();
-    for (char& ch : ext) {
-        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-    }
-    return ext == ".bin";
+    return save_filename(path.filename().string());
 }
 
 bool copy_file_limited(const std::filesystem::path& from, const std::filesystem::path& to, uint64_t& budget) {
@@ -85,15 +89,89 @@ bool copy_file_limited(const std::filesystem::path& from, const std::filesystem:
 
 void set_app_folder(const std::filesystem::path& folder) {
     g_app_folder = folder;
+    addons::bind_save_folder(folder.string());
 }
 
 std::filesystem::path app_folder() {
     return g_app_folder;
 }
 
+std::chrono::steady_clock::time_point clock_now() {
+    if (g_clock_override.has_value()) {
+        return *g_clock_override;
+    }
+    return std::chrono::steady_clock::now();
+}
+
+void set_clock_override(std::chrono::steady_clock::time_point now) {
+    g_clock_override = now;
+}
+
+void clear_clock_override() {
+    g_clock_override.reset();
+}
+
+bool save_filename(const std::string& filename) {
+    const auto dot = filename.rfind('.');
+    if (dot == std::string::npos) {
+        return false;
+    }
+    std::string ext = filename.substr(dot);
+    for (char& ch : ext) {
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    }
+    return ext == ".bin";
+}
+
+std::string save_identity_key(const std::vector<std::string>& names) {
+    std::vector<std::string> sorted = names;
+    std::sort(sorted.begin(), sorted.end());
+    std::string key;
+    for (const std::string& name : sorted) {
+        key.append(name);
+        key.push_back('|');
+    }
+    return key;
+}
+
+std::string cached_save_identity(SaveIdentityCache& cache, std::chrono::steady_clock::time_point now, const std::vector<std::string>& names) {
+    if (cache.ready && now - cache.at < std::chrono::seconds(3)) {
+        return cache.key;
+    }
+    cache.key = save_identity_key(names);
+    cache.at = now;
+    cache.ready = true;
+    return cache.key;
+}
+
+std::string save_file_identity() {
+    const auto now = clock_now();
+    if (g_save_identity.ready && now - g_save_identity.at < std::chrono::seconds(3)) {
+        return g_save_identity.key;
+    }
+    namespace fs = std::filesystem;
+    const fs::path dir = app_folder() / "saves";
+    std::error_code ec;
+    if (!fs::is_directory(dir, ec)) {
+        return {};
+    }
+    std::vector<std::string> names;
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        if (!fs::is_regular_file(it->path(), ec) || !save_filename(it->path().filename().string())) {
+            continue;
+        }
+        names.push_back(it->path().filename().string());
+    }
+    return cached_save_identity(g_save_identity, now, names);
+}
+
 void set_disc_path(const std::filesystem::path& path) {
     stop_ps1_audio();
     disc::load(path);
+    addons::set_disc_player(
+        [](int disc_index) { return jukebox_track_count(disc_index); },
+        [](int disc_index, int track) { return play_jukebox(disc_index, track); }
+    );
 }
 
 std::filesystem::path disc_path() {
@@ -403,7 +481,8 @@ int bilerp_mode() {
 
 void adjust_fog(int16_t& start, int16_t& end) {
     const DrawDistance level = draw_distance();
-    if (level == DrawDistance::Off) {
+    const int lamp = lantern_fog_bonus();
+    if (level == DrawDistance::Off && lamp <= 0) {
         return;
     }
     int fog_start = start;
@@ -429,15 +508,18 @@ void adjust_fog(int16_t& start, int16_t& end) {
         }
     }
     /* Low is a small, fill-rate-friendly push. Medium goes further and is still capped. */
-    const int scale_q8 = level == DrawDistance::Low ? 294 : 346;
-    int extra = ((fog_end - fog_start) * (scale_q8 - 256)) / 256;
-    if (extra < 0) {
-        extra = 0;
+    int extra = 0;
+    if (level != DrawDistance::Off) {
+        const int scale_q8 = level == DrawDistance::Low ? 294 : 346;
+        extra = ((fog_end - fog_start) * (scale_q8 - 256)) / 256;
+        if (extra < 0) {
+            extra = 0;
+        }
+        if (extra > 400) {
+            extra = 400;
+        }
     }
-    if (extra > 400) {
-        extra = 400;
-    }
-    fog_end += extra;
+    fog_end += extra + lamp;
     if (fog_end > 1000) {
         fog_end = 1000;
     }
@@ -540,7 +622,16 @@ WindowFit fit_window_to_display(int desired_w, int desired_h, int display_w, int
     return fit;
 }
 
+void request_field_save() {
+    g_last_autosave = {};
+}
+
 void tick_autosave() {
+#ifdef MM64R_RESEARCH
+    if (mm64r::warp_blocks_save()) {
+        return;
+    }
+#endif
     if (g_app_folder.empty()) {
         return;
     }
@@ -549,6 +640,7 @@ void tick_autosave() {
         return;
     }
     g_last_autosave = now;
+    g_save_identity.ready = false;
     std::error_code ec;
     std::vector<std::filesystem::path> saves;
     auto consider = [&](const std::filesystem::path& path) {
