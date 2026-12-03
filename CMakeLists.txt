@@ -186,6 +186,7 @@ set (SOURCES
         ${CMAKE_SOURCE_DIR}/src/remaster/remaster.cpp
         ${CMAKE_SOURCE_DIR}/src/remaster/disc.cpp
         ${CMAKE_SOURCE_DIR}/src/remaster/xa.cpp
+        ${CMAKE_SOURCE_DIR}/src/remaster/xa_voice.cpp
         ${CMAKE_SOURCE_DIR}/src/remaster/audio.cpp
         ${CMAKE_SOURCE_DIR}/src/remaster/ideas.cpp
         ${CMAKE_SOURCE_DIR}/src/remaster/upscale.cpp
@@ -464,6 +465,7 @@ add_executable(remaster_tests
     ${CMAKE_SOURCE_DIR}/src/remaster/ideas.cpp
     ${CMAKE_SOURCE_DIR}/src/remaster/disc.cpp
     ${CMAKE_SOURCE_DIR}/src/remaster/xa.cpp
+    ${CMAKE_SOURCE_DIR}/src/remaster/xa_voice.cpp
     ${CMAKE_SOURCE_DIR}/src/remaster/audio.cpp
     ${CMAKE_SOURCE_DIR}/src/remaster/upscale.cpp
 )

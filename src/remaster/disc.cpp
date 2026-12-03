@@ -1,4 +1,5 @@
 #include "disc_internal.hpp"
+#include "xa_voice.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -807,7 +808,17 @@ struct Session {
     std::vector<XaStream> xa;
     std::vector<CddaTrack> cdda;
     std::vector<SeqFile> seq;
-    std::unordered_map<int, int> voice_map;
+    struct VoiceOverride {
+        int stream = -1;
+        bool ranged = false;
+        uint32_t start_lba = 0;
+        uint32_t end_lba = 0;
+        uint8_t channel = 0;
+        int rate_hz = 37800;
+        bool stereo = true;
+    };
+    std::unordered_map<uint32_t, VoiceOverride> voice_map;
+    XaCatalog catalog;
 };
 
 Session& session() {
@@ -862,7 +873,7 @@ void index_xa(Image& image, const std::vector<DirectoryRecord>& files, std::vect
     }
 }
 
-void load_voice_map(const std::filesystem::path& disc_path, const std::vector<XaStream>& streams, std::unordered_map<int, int>& out) {
+void load_voice_map(const std::filesystem::path& disc_path, const std::vector<XaStream>& streams, std::unordered_map<uint32_t, Session::VoiceOverride>& out) {
     const auto map_path = disc_path.parent_path() / "voice_map.json";
     std::ifstream in(map_path);
     if (!in) {
@@ -880,19 +891,49 @@ void load_voice_map(const std::filesystem::path& disc_path, const std::vector<Xa
         if (id_colon == std::string::npos || stream_at == std::string::npos) {
             break;
         }
-        int id = std::atoi(text.c_str() + id_colon + 1);
+        uint32_t id = 0;
+        if (!xa_parse_id(text.c_str() + id_colon + 1, id)) {
+            pos = id_at + 4;
+            continue;
+        }
         auto quote = text.find('"', text.find(':', stream_at) + 1);
         auto end = quote == std::string::npos ? std::string::npos : text.find('"', quote + 1);
         if (quote == std::string::npos || end == std::string::npos) {
             break;
         }
         std::string name = upper_copy(text.substr(quote + 1, end - quote - 1));
+        const auto next_id = text.find("\"id\"", end);
+        const std::string window = text.substr(end, (next_id == std::string::npos ? text.size() : next_id) - end);
+        auto field = [&](const char* key) {
+            const auto at = window.find(key);
+            if (at == std::string::npos) {
+                return -1;
+            }
+            const auto colon = window.find(':', at);
+            if (colon == std::string::npos) {
+                return -1;
+            }
+            return std::atoi(window.c_str() + colon + 1);
+        };
+        const int channel = field("\"channel\"");
+        const int start_off = field("\"start\"");
+        const int end_off = field("\"end\"");
         for (size_t i = 0; i < streams.size(); i++) {
+            const std::string stem = xa_stem(streams[i].name);
             std::string stream_name = upper_copy(streams[i].name);
-            auto dot = stream_name.find('.');
-            std::string stem = dot == std::string::npos ? stream_name : stream_name.substr(0, dot);
-            if (stream_name == name || stem == name) {
-                out[id] = static_cast<int>(i);
+            if (stream_name == name || stem == name || stem == xa_stem(name)) {
+                Session::VoiceOverride over;
+                over.stream = static_cast<int>(i);
+                over.rate_hz = streams[i].rate_hz;
+                over.stereo = streams[i].stereo;
+                over.channel = streams[i].channel;
+                if (channel >= 0 && start_off >= 0 && end_off > start_off) {
+                    over.ranged = true;
+                    over.channel = static_cast<uint8_t>(channel);
+                    over.start_lba = streams[i].start_lba + static_cast<uint32_t>(start_off);
+                    over.end_lba = streams[i].start_lba + static_cast<uint32_t>(end_off);
+                }
+                out[static_cast<uint32_t>(id)] = over;
                 break;
             }
         }
@@ -928,7 +969,7 @@ std::string summary_for(const DiscReport& report) {
     return text;
 }
 
-void fill_report_from_image(Image& image, const std::filesystem::path& path, const std::string& format, DiscReport& report, std::vector<XaStream>& xa, std::vector<SeqFile>& seq) {
+void fill_report_from_image(Image& image, const std::filesystem::path& path, const std::string& format, DiscReport& report, std::vector<XaStream>& xa, std::vector<SeqFile>& seq, std::vector<DirectoryRecord>& files) {
     report.loaded = true;
     const auto path_bytes = path.u8string();
     report.path = std::string(reinterpret_cast<const char*>(path_bytes.data()), path_bytes.size());
@@ -950,7 +991,7 @@ void fill_report_from_image(Image& image, const std::filesystem::path& path, con
         return;
     }
     std::vector<DirectoryRecord> pending = root_records;
-    std::vector<DirectoryRecord> files;
+    files.clear();
     std::vector<uint32_t> seen;
     for (int depth = 0; depth < 8 && !pending.empty() && files.size() < 4096; depth++) {
         std::vector<DirectoryRecord> next;
@@ -1035,6 +1076,100 @@ Session& session_by_index(int which) {
     return session();
 }
 
+std::vector<uint8_t> read_file_bytes(Image& image, uint32_t lba, uint32_t length) {
+    if (length > 2u * 1024u * 1024u) {
+        length = 2u * 1024u * 1024u;
+    }
+    std::vector<uint8_t> data(length);
+    uint32_t left = length;
+    uint32_t sector = lba;
+    size_t at = 0;
+    while (left > 0) {
+        uint8_t chunk[2048];
+        if (!image.read_logical(sector, chunk)) {
+            data.clear();
+            return data;
+        }
+        const uint32_t take = std::min<uint32_t>(left, 2048);
+        std::memcpy(data.data() + at, chunk, take);
+        at += take;
+        left -= take;
+        sector++;
+    }
+    return data;
+}
+
+std::string boot_file_name(const std::string& boot) {
+    const auto slash = boot.find_last_of("\\/");
+    std::string name = slash == std::string::npos ? boot : boot.substr(slash + 1);
+    const auto semi = name.find(';');
+    if (semi != std::string::npos) {
+        name = name.substr(0, semi);
+    }
+    return upper_copy(name);
+}
+
+void load_xa_catalog(Image& image, const std::vector<DirectoryRecord>& records, XaCatalog& catalog, char language) {
+    catalog = {};
+    std::vector<DiscFileInfo> infos;
+    std::string boot;
+    for (const DirectoryRecord& rec : records) {
+        if (rec.directory) {
+            continue;
+        }
+        DiscFileInfo info;
+        info.name = rec.name;
+        info.lba = rec.lba;
+        info.bytes = rec.length;
+        infos.push_back(info);
+        std::string name = upper_copy(rec.name);
+        const auto semi = name.find(';');
+        if (semi != std::string::npos) {
+            name = name.substr(0, semi);
+        }
+        if (name.rfind("SYSTEM.CNF", 0) == 0) {
+            if (auto text = read_file_text(image, rec.lba, std::min(rec.length, 8192u))) {
+                const std::string upper = upper_copy(*text);
+                const auto at = upper.find("BOOT");
+                if (at != std::string::npos) {
+                    const auto eq = upper.find('=', at);
+                    if (eq != std::string::npos) {
+                        std::string value = trim_copy(upper.substr(eq + 1));
+                        const auto end = value.find_first_of("\r\n");
+                        if (end != std::string::npos) {
+                            value = value.substr(0, end);
+                        }
+                        boot = boot_file_name(value);
+                    }
+                }
+            }
+        }
+    }
+    int best = 0;
+    for (const DirectoryRecord& rec : records) {
+        std::string name = upper_copy(rec.name);
+        const auto semi = name.find(';');
+        if (semi != std::string::npos) {
+            name = name.substr(0, semi);
+        }
+        const bool is_boot = !boot.empty() && name == boot;
+        const bool is_exe = name.size() >= 4 && name.compare(name.size() - 4, 4, ".EXE") == 0;
+        if (!is_boot && !is_exe) {
+            continue;
+        }
+        const auto bytes = read_file_bytes(image, rec.lba, rec.length);
+        if (bytes.empty()) {
+            continue;
+        }
+        XaCatalog parsed;
+        const int score = xa_catalog_from_exe(bytes.data(), bytes.size(), infos, language, parsed);
+        if (score > best) {
+            best = score;
+            catalog = std::move(parsed);
+        }
+    }
+}
+
 void load_into(Session& state, const std::filesystem::path& path) {
     std::lock_guard lock(state.mutex);
     state.image.reset();
@@ -1044,6 +1179,7 @@ void load_into(Session& state, const std::filesystem::path& path) {
     state.cdda.clear();
     state.seq.clear();
     state.voice_map.clear();
+    state.catalog = {};
     state.report = {};
     const auto path_bytes = path.u8string();
     state.report.path = std::string(reinterpret_cast<const char*>(path_bytes.data()), path_bytes.size());
@@ -1060,6 +1196,7 @@ void load_into(Session& state, const std::filesystem::path& path) {
     const auto ext_bytes = path.extension().u8string();
     std::string ext = upper_copy(std::string(reinterpret_cast<const char*>(ext_bytes.data()), ext_bytes.size()));
     std::string error;
+    std::vector<DirectoryRecord> files;
     if (ext == ".CUE") {
         auto image = std::make_unique<BinCueImage>();
         if (!image->open(path, error)) {
@@ -1069,7 +1206,7 @@ void load_into(Session& state, const std::filesystem::path& path) {
         }
         state.cdda = image->cdda();
         state.image = std::move(image);
-        fill_report_from_image(*state.image, path, "BIN/CUE", state.report, state.xa, state.seq);
+        fill_report_from_image(*state.image, path, "BIN/CUE", state.report, state.xa, state.seq, files);
     } else if (ext == ".CHD") {
         auto image = std::make_unique<ChdImage>();
         if (!image->open(path, error)) {
@@ -1079,7 +1216,7 @@ void load_into(Session& state, const std::filesystem::path& path) {
         }
         state.cdda = image->cdda();
         state.image = std::move(image);
-        fill_report_from_image(*state.image, path, "CHD", state.report, state.xa, state.seq);
+        fill_report_from_image(*state.image, path, "CHD", state.report, state.xa, state.seq, files);
     } else if (ext == ".ISO" || ext == ".BIN") {
         auto image = std::make_unique<IsoImage>();
         if (!image->open(path, error)) {
@@ -1088,7 +1225,7 @@ void load_into(Session& state, const std::filesystem::path& path) {
             return;
         }
         state.image = std::move(image);
-        fill_report_from_image(*state.image, path, ext == ".BIN" ? "BIN" : "ISO", state.report, state.xa, state.seq);
+        fill_report_from_image(*state.image, path, ext == ".BIN" ? "BIN" : "ISO", state.report, state.xa, state.seq, files);
         if (state.report.loaded && ext == ".BIN" && !state.image->has_raw()) {
             state.report.error = "A bare BIN has no CUE. 2352-byte images are detected from the file size; otherwise sectors are 2048 bytes. Prefer a CUE sheet.";
         }
@@ -1098,8 +1235,9 @@ void load_into(Session& state, const std::filesystem::path& path) {
         return;
     }
     state.report.cdda_tracks = static_cast<int>(state.cdda.size());
-    if (state.report.loaded) {
+    if (state.report.loaded && state.image) {
         load_voice_map(path, state.xa, state.voice_map);
+        load_xa_catalog(*state.image, files, state.catalog, xa_language_for_disc(state.report.language));
     }
     state.report.summary = summary_for(state.report);
 }
@@ -1189,14 +1327,36 @@ const std::vector<CddaTrack>& cdda_tracks() {
 
 int voice_stream_index(int voice_id) {
     auto& state = session();
-    auto it = state.voice_map.find(voice_id);
-    if (it != state.voice_map.end()) {
-        return it->second;
+    auto it = state.voice_map.find(static_cast<uint32_t>(voice_id));
+    if (it != state.voice_map.end() && !it->second.ranged) {
+        return it->second.stream;
     }
     if (voice_id >= 0 && voice_id < static_cast<int>(state.xa.size())) {
         return voice_id;
     }
     return -1;
+}
+
+bool lookup_override(int which, uint32_t id, uint32_t& start_lba, uint32_t& end_lba, uint8_t& channel, int& rate, bool& stereo, int& stream) {
+    Session& state = session_by_index(which);
+    std::lock_guard lock(state.mutex);
+    auto it = state.voice_map.find(id);
+    if (it == state.voice_map.end() || !it->second.ranged || it->second.end_lba <= it->second.start_lba) {
+        return false;
+    }
+    start_lba = it->second.start_lba;
+    end_lba = it->second.end_lba;
+    channel = it->second.channel;
+    rate = it->second.rate_hz;
+    stereo = it->second.stereo;
+    stream = it->second.stream;
+    return true;
+}
+
+bool lookup_line(int which, uint32_t id, XaLine& line) {
+    Session& state = session_by_index(which);
+    std::lock_guard lock(state.mutex);
+    return xa_resolve(state.catalog, id, line);
 }
 
 } // namespace remaster::disc

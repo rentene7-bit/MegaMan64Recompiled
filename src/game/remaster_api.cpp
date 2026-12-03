@@ -2,6 +2,7 @@
 #include "librecomp/helpers.hpp"
 #include "recomp_ui.h"
 #include "remaster.hpp"
+#include "xa_voice.hpp"
 #ifdef MM64R_RESEARCH
 #include "research.hpp"
 #endif
@@ -235,4 +236,62 @@ extern "C" void remaster_shrink_wait_pre(uint8_t* rdram, recomp_context* ctx) {
 
 extern "C" void remaster_play_voice(uint8_t* rdram, recomp_context* ctx) {
     _return(ctx, remaster::play_voice(_arg<0, s32>(rdram, ctx)) ? 1 : 0);
+}
+
+static int64_t moji_work(int32_t arg) {
+    if (arg >= 0 && arg < 5) {
+        return static_cast<int64_t>(static_cast<int32_t>(0x801D8870u + static_cast<uint32_t>(arg) * 0xC4u));
+    }
+    const uint32_t guest = static_cast<uint32_t>(arg);
+    if (guest >= 0x80000000u && guest < 0x80800000u) {
+        return static_cast<int64_t>(arg);
+    }
+    return 0;
+}
+
+extern "C" void remaster_xa_line(uint8_t* rdram, recomp_context* ctx) {
+    (void)rdram;
+    /* Voice id handler is opcode 0x8F, func_80062338, and no other slot.
+     * func_80061838 at 0x800619BC loads the opcode, and when it is >= 0x84
+     * subtracts 0x84 (0x800619C8) and jalr's one pointer from 0x800B07BC
+     * (0x80061A80..0x80061A98). 0xD7 is func_800660C0 and 0xDD is func_800667C4.
+     * Those add 5 to +0x6C and never load the next bytes, and this jalr does
+     * not call both for one opcode.
+     * func_80062338 reads the id only while flags bit 0x01000000 is clear
+     * (0x8006234C). The bytes at +1 are little-endian, same as PS1 get_le32
+     * in func_800548C4:
+     *   80062364 lbu v0, 2(a0) / 80062368 lbu a1, 1(a0)
+     *   8006236C lbu v1, 3(a0) / 80062370 lbu a0, 4(a0)
+     *   sll 8, addu, sll 16, addu, sll 24, addu -> a0 for jal func_80036B1C.
+     * That is the only jal to func_80036B1C. Opcode 0xA4 (func_8006331C)
+     * uses the same lbu-then-shift shape for its 16-bit payload, not lhu. */
+    const int64_t work = moji_work(static_cast<int32_t>(ctx->r4));
+    if (work == 0) {
+        return;
+    }
+    const uint32_t flags = static_cast<uint32_t>(MEM_W(0, work));
+    if ((flags & 0x01000000u) != 0) {
+        return;
+    }
+    const int32_t pointer = MEM_W(0x6C, work);
+    const uint32_t guest = static_cast<uint32_t>(pointer);
+    if (guest < 0x80000000u || guest >= 0x80800000u) {
+        return;
+    }
+    const uint8_t opcode = static_cast<uint8_t>(MEM_BU(0, static_cast<int64_t>(static_cast<int32_t>(pointer))));
+    if (opcode != remaster::kDialogueVoiceOpcode || !remaster::xa_dialogue_pointer_ok(guest, opcode)) {
+        return;
+    }
+    uint8_t bytes[4];
+    for (int i = 0; i < 4; i++) {
+        bytes[i] = static_cast<uint8_t>(MEM_BU(1 + i, static_cast<int64_t>(static_cast<int32_t>(pointer))));
+    }
+    const uint32_t id = remaster::xa_id_from_bytes(bytes, remaster::kDialogueVoiceIdBigEndian);
+    remaster::play_dialogue_id(id);
+}
+
+extern "C" void remaster_xa_stop(uint8_t* rdram, recomp_context* ctx) {
+    (void)rdram;
+    (void)ctx;
+    remaster::stop_voice();
 }
