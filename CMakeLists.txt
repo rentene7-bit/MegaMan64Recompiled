@@ -188,6 +188,7 @@ set (SOURCES
         ${CMAKE_SOURCE_DIR}/src/remaster/xa.cpp
         ${CMAKE_SOURCE_DIR}/src/remaster/audio.cpp
         ${CMAKE_SOURCE_DIR}/src/remaster/ideas.cpp
+        ${CMAKE_SOURCE_DIR}/src/remaster/addons.cpp
         ${CMAKE_SOURCE_DIR}/src/remaster/upscale.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/ui_remaster.cpp
 
@@ -236,7 +237,8 @@ endif()
 if (MM64R_RESEARCH)
     list(APPEND SOURCES
         ${CMAKE_SOURCE_DIR}/src/research/script.cpp
-        ${CMAKE_SOURCE_DIR}/src/research/research.cpp)
+        ${CMAKE_SOURCE_DIR}/src/research/research.cpp
+        ${CMAKE_SOURCE_DIR}/src/research/warp_menu.cpp)
 endif()
 
 target_include_directories(MegaMan64Recompiled PRIVATE
@@ -466,6 +468,8 @@ add_executable(remaster_tests
     ${CMAKE_SOURCE_DIR}/src/remaster/xa.cpp
     ${CMAKE_SOURCE_DIR}/src/remaster/audio.cpp
     ${CMAKE_SOURCE_DIR}/src/remaster/upscale.cpp
+    ${CMAKE_SOURCE_DIR}/src/remaster/addons.cpp
+    ${CMAKE_SOURCE_DIR}/src/remaster/tests/addons_tests.cpp
 )
 target_include_directories(remaster_tests PRIVATE ${CMAKE_SOURCE_DIR}/include ${CMAKE_SOURCE_DIR}/src/remaster)
 target_compile_features(remaster_tests PRIVATE cxx_std_20)
