@@ -1,15 +1,24 @@
 #include "remaster_ui.h"
 
+#include "addons.hpp"
 #include "recomp_ui.h"
+#include "zelda_config.h"
 #include "zelda_support.h"
+#ifdef MM64R_RESEARCH
+#include "research.hpp"
+#endif
 
 #include "RmlUi/Core.h"
 
 #include <atomic>
+#include <string>
 
 namespace {
 
 recompui::ContextId title_context = recompui::ContextId::null();
+recompui::ContextId hud_context = recompui::ContextId::null();
+bool hud_ready = false;
+bool hud_shown = false;
 bool title_ready = false;
 std::atomic<bool> title_shown{false};
 std::atomic<bool> title_dismissed{false};
@@ -59,7 +68,59 @@ void remaster_ui::on_game_buttons(uint16_t buttons) {
     title_dismissed.store(true);
 }
 
+void update_addon_hud(bool game_started) {
+    if (!hud_ready) {
+        hud_context = recompui::create_context(zelda64::get_asset_path("addon_hud.rml"));
+        hud_context.set_captures_input(false);
+        hud_context.set_captures_mouse(false);
+        if (Rml::ElementDocument* document = hud_context.get_document()) {
+            document->Hide();
+        }
+        hud_ready = true;
+    }
+    std::string line = game_started ? remaster::addon_hud_line() : std::string();
+#ifdef MM64R_RESEARCH
+    if (game_started) {
+        const char* menu = mm64r::warp_menu_line();
+        const char* banner = mm64r::warp_banner();
+        if (menu != nullptr && menu[0] != '\0') {
+            line = std::string(menu) + (line.empty() ? "" : "  ") + line;
+        }
+        if (banner != nullptr && banner[0] != '\0') {
+            if (!line.empty()) {
+                line += "  ";
+            }
+            line += banner;
+        }
+    }
+#endif
+    Rml::ElementDocument* document = hud_context.get_document();
+    if (document == nullptr) {
+        return;
+    }
+    if (line.empty()) {
+        if (hud_shown) {
+            recompui::hide_context(hud_context);
+            hud_shown = false;
+        }
+        return;
+    }
+    if (Rml::Element* row = document->GetElementById("addon-hud")) {
+        row->SetInnerRML(line);
+    }
+    if (!hud_shown) {
+        hud_context.set_captures_input(false);
+        hud_context.set_captures_mouse(false);
+        recompui::show_context(hud_context, "");
+        hud_shown = true;
+    }
+}
+
 void remaster_ui::on_frame(bool game_started) {
+    if (remaster::addon_take_config_dirty()) {
+        zelda64::save_config();
+    }
+    update_addon_hud(game_started);
     if (!game_started) {
         title_dismissed.store(false);
         if (title_shown.load()) {

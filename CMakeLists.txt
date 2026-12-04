@@ -84,10 +84,59 @@ target_include_directories(RecompiledFuncs PRIVATE
     ${CMAKE_SOURCE_DIR}/lib/N64ModernRuntime/N64Recomp/include
 )
 
-file(GLOB FUNC_C_SOURCES ${CMAKE_SOURCE_DIR}/RecompiledFuncs/*.c)
-file(GLOB FUNC_CXX_SOURCES ${CMAKE_SOURCE_DIR}/RecompiledFuncs/*.cpp)
+if (WIN32)
+    set(N64RECOMP_EXE "${CMAKE_SOURCE_DIR}/N64Recomp.exe")
+else()
+    set(N64RECOMP_EXE "${CMAKE_SOURCE_DIR}/N64Recomp")
+endif()
+
+# Generate before the only glob. A second CONFIGURE_DEPENDS glob in the same
+# configure, after N64Recomp has filled the directory, trips the glob cache.
+set(RECOMP_GEN_STAMP "${CMAKE_SOURCE_DIR}/RecompiledFuncs/.n64recomp-stamp")
+set(RECOMP_ROM "${CMAKE_SOURCE_DIR}/MegaMan64.us.rev1.z64")
+if (NOT EXISTS "${N64RECOMP_EXE}" OR NOT EXISTS "${RECOMP_ROM}")
+    message(STATUS "Skipping N64Recomp during configure (tool or ROM missing)")
+elseif (NOT EXISTS "${RECOMP_GEN_STAMP}")
+    file(MAKE_DIRECTORY "${CMAKE_SOURCE_DIR}/RecompiledFuncs")
+    execute_process(
+        COMMAND "${N64RECOMP_EXE}" "${CMAKE_SOURCE_DIR}/us.rev1.toml"
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+        RESULT_VARIABLE RECOMP_CONFIGURE_RESULT
+    )
+    if (RECOMP_CONFIGURE_RESULT EQUAL 0)
+        file(WRITE "${RECOMP_GEN_STAMP}" "generated\n")
+    else()
+        message(STATUS "N64Recomp did not generate sources during configure (${RECOMP_CONFIGURE_RESULT})")
+    endif()
+endif()
+file(GLOB FUNC_C_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/RecompiledFuncs/*.c)
+file(GLOB FUNC_CXX_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/RecompiledFuncs/*.cpp)
+if (NOT FUNC_C_SOURCES AND NOT FUNC_CXX_SOURCES)
+    set(RECOMP_PLACEHOLDER "${CMAKE_BINARY_DIR}/recomp_placeholder.c")
+    file(WRITE "${RECOMP_PLACEHOLDER}" "/* N64Recomp fills RecompiledFuncs on the first build. */\n")
+    list(APPEND FUNC_C_SOURCES "${RECOMP_PLACEHOLDER}")
+endif()
 
 target_sources(RecompiledFuncs PRIVATE ${FUNC_C_SOURCES} ${FUNC_CXX_SOURCES})
+
+# us.rev1.toml hooks are compiled into RecompiledFuncs. Regenerate that C
+# before compiling it, or a new hook is absent from the binary.
+set(RECOMP_GAME_STAMP "${CMAKE_BINARY_DIR}/recomp_game.stamp")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${RECOMP_GAME_STAMP}")
+add_custom_command(
+    OUTPUT "${RECOMP_GAME_STAMP}"
+    COMMAND "${N64RECOMP_EXE}" "${CMAKE_SOURCE_DIR}/us.rev1.toml"
+    COMMAND "${CMAKE_COMMAND}" -E touch "${RECOMP_GAME_STAMP}"
+    DEPENDS "${CMAKE_SOURCE_DIR}/us.rev1.toml"
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    COMMENT "Regenerating RecompiledFuncs from us.rev1.toml"
+    VERBATIM
+)
+add_custom_target(RecompGame DEPENDS "${RECOMP_GAME_STAMP}")
+add_dependencies(RecompiledFuncs RecompGame)
+foreach (recomp_src ${FUNC_C_SOURCES} ${FUNC_CXX_SOURCES})
+    set_source_files_properties("${recomp_src}" PROPERTIES OBJECT_DEPENDS "${RECOMP_GAME_STAMP}")
+endforeach()
 
 # PatchesLib - Library containing the recompiled output for any custom function patches
 add_library(PatchesLib STATIC)
@@ -188,6 +237,8 @@ set (SOURCES
         ${CMAKE_SOURCE_DIR}/src/remaster/xa.cpp
         ${CMAKE_SOURCE_DIR}/src/remaster/audio.cpp
         ${CMAKE_SOURCE_DIR}/src/remaster/ideas.cpp
+        ${CMAKE_SOURCE_DIR}/src/remaster/addons.cpp
+        ${CMAKE_SOURCE_DIR}/src/remaster/addons_b.cpp
         ${CMAKE_SOURCE_DIR}/src/remaster/upscale.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/ui_remaster.cpp
 
@@ -236,7 +287,8 @@ endif()
 if (MM64R_RESEARCH)
     list(APPEND SOURCES
         ${CMAKE_SOURCE_DIR}/src/research/script.cpp
-        ${CMAKE_SOURCE_DIR}/src/research/research.cpp)
+        ${CMAKE_SOURCE_DIR}/src/research/research.cpp
+        ${CMAKE_SOURCE_DIR}/src/research/warp_menu.cpp)
 endif()
 
 target_include_directories(MegaMan64Recompiled PRIVATE
@@ -466,6 +518,15 @@ add_executable(remaster_tests
     ${CMAKE_SOURCE_DIR}/src/remaster/xa.cpp
     ${CMAKE_SOURCE_DIR}/src/remaster/audio.cpp
     ${CMAKE_SOURCE_DIR}/src/remaster/upscale.cpp
+    ${CMAKE_SOURCE_DIR}/src/remaster/addons.cpp
+    ${CMAKE_SOURCE_DIR}/src/remaster/addons_b.cpp
+    ${CMAKE_SOURCE_DIR}/src/remaster/tests/addons_tests.cpp
 )
 target_include_directories(remaster_tests PRIVATE ${CMAKE_SOURCE_DIR}/include ${CMAKE_SOURCE_DIR}/src/remaster)
 target_compile_features(remaster_tests PRIVATE cxx_std_20)
+
+add_executable(addons_b_tests
+    ${CMAKE_SOURCE_DIR}/src/remaster/addons_b.cpp
+    ${CMAKE_SOURCE_DIR}/src/remaster/tests/addons_b_tests.cpp)
+target_include_directories(addons_b_tests PRIVATE ${CMAKE_SOURCE_DIR}/include)
+target_compile_features(addons_b_tests PRIVATE cxx_std_20)
