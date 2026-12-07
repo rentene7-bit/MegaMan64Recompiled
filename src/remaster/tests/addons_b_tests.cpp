@@ -418,6 +418,21 @@ int run_addon_b_tests() {
     int quiet = -1;
     expect(!remaster::addon_feedback_take_se(quiet), "collapse has no world trigger, so it does not pretend to play");
 
+    reset();
+    expect(!guild_board(0x00, 3), "the start-wall door is the ruin, not the guild board");
+    expect(guild_board(0x00, 0), "the tower entrance is the guild board");
+    on_field_action(0x00, 3, kActionButton);
+    expect(active_contract() < 0, "C-down in the ruin does not take a contract");
+    expect(remaster::addon_feedback_line().find("burrowers") == std::string::npos, "the ruin does not show the guild cue");
+    on_field_action(0x00, 0, kActionButton);
+    expect(active_contract() == 0, "C-down at the tower takes the first contract");
+    note_external_edit();
+    expect(disk_save_held(), "a dev edit does not write the add-on file");
+    const int zenny_before_edit = zenny();
+    on_field_action(0x00, 0, kActionButton);
+    expect(zenny() == zenny_before_edit, "a dev edit does not pay the photo job");
+    expect(save_to_folder(""), "a held save does not open the add-on file");
+
     if (g_failed != 0) {
         std::cerr << g_failed << " failed\n";
         return g_failed;
