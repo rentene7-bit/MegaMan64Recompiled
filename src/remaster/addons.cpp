@@ -1394,7 +1394,7 @@ std::string addon_menu_line() {
 MoveStep addon_take_motion(int vel_x, int vel_z, bool in_shaft, int pos_x, int pos_z) {
     const Lock lock;
     /* Dash and grapple are applied later, at func_8006FC34, after this tick
-     * has copied pos into old. This entry hook only handles the wall kick. */
+     * has copied pos into old. This entry hook only handles an armed wall kick. */
     if (g.have_pos && (pos_x != g.last_x || pos_z != g.last_z)) {
         g.kicked = false;
     }
@@ -1407,8 +1407,8 @@ MoveStep addon_take_motion(int vel_x, int vel_z, bool in_shaft, int pos_x, int p
     in.vel_z = vel_z;
     in.dash_left = 0;
     in.kicked = g.kicked;
-    /* Building the soles must not rewrite walk speed. The flip waits until
-     * the kick is armed and the body is actually stuck in a shaft. */
+    /* Building the soles must not rewrite walk speed, and this hook must not
+     * clear a dash or grapple that func_8006FC34 has not consumed yet. */
     const bool armed = g.kick_request;
     const bool shaft = in_shaft && g.built[index_of(AddonId::WallKick)];
     MoveStep out = step_motion(in, false, armed && shaft, shaft);
@@ -1426,8 +1426,6 @@ MoveStep addon_take_motion(int vel_x, int vel_z, bool in_shaft, int pos_x, int p
     if (contact.kicked && !touch.already) {
         addon_feedback(static_cast<int>(AddonId::WallKick), kSeStop, "Wall kick.");
     }
-    g.pull_left = 0;
-    g.dash_left = 0;
     g.kicked = out.kicked;
     if (contact.kicked) {
         g.kick_request = false;
