@@ -500,5 +500,9 @@ int run_addon_tests() {
     AddonEdit restored = addon_command(AddonVerb::OpenVault, AddonId::Vaults, world);
     expect(restored.note.find("Waiting") != std::string::npos, "the marked save still has its ping");
 
+    addon_hold_config_save();
+    addon_mark_config_dirty();
+    expect(addon_config_save_held() && !addon_take_config_dirty(), "a dev edit does not queue general.json");
+
     return g_failed;
 }
