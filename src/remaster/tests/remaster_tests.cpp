@@ -382,7 +382,10 @@ void test_presentation() {
     expect(!cutscene_blocks_control(0x8023DC9Cu, 0), "a start-skip leftover does not block controls");
     expect(cutscene_blocks_control(0x8023DC9Cu, MM64R_SCENE_LOCK), "a scene lock still blocks during a skip pointer");
     expect(!moji_box_open(0x00508000u), "a closed message slot is not a text box");
-    expect(moji_box_open(MM64R_MOJI_TASK_ON), "the message task bit is an open text box");
+    expect(!moji_box_open(MM64R_MOJI_TASK_ON), "a leftover task bit is not a text box");
+    expect(!moji_box_open(0x28100000u), "the stale 0x28100000 word is not a text box");
+    expect(moji_box_open(MM64R_MOJI_TASK_ON | MM64R_MOJI_LIVE), "a live message task is an open text box");
+    expect(moji_box_open(MM64R_MOJI_TASK_ON | MM64R_MOJI_DRAW), "a drawing window is an open text box");
     expect(!remaster::cutscene_skip_enabled(), "intro skip stays off until the script advance exists");
 
     uint8_t matrix[64] = {};
