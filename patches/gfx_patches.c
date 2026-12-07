@@ -4,6 +4,7 @@
 #include "gfx_patches.h"
 #include "graphics.h"
 #include "remaster_flags.h"
+#include "play_gate.h"
 
 bool skip_all_interpolation = FALSE;
 bool skip_terrain_interpolation = FALSE;
@@ -472,7 +473,9 @@ void recomp_interp(u32 id) {
 extern s32 D_801BC654_197A54; //Current Cutscene Pointer
 s32 sPreviousCutscene = NULL;
 void recomp_check_camera_jump() {
-    s32 cutscene_active = D_801BC654_197A54 != 0;
+    /* Nonzero is not enough. After the intro the pointer stays on the
+     * finished script's end marker while +0xBD is clear. */
+    s32 cutscene_active = cutscene_script_running((unsigned)D_801BC654_197A54);
     remaster_set_cutscene_active(cutscene_active);
     if (cutscene_active && remaster_consume_cutscene_skip()) {
         /* Finishes the fade that is already on screen. It does not advance the
