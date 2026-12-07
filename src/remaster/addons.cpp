@@ -1366,13 +1366,16 @@ MoveStep addon_take_motion(int vel_x, int vel_z, bool in_shaft, int pos_x, int p
     in.vel_z = vel_z;
     in.dash_left = 0;
     in.kicked = g.kicked;
+    /* Building the soles must not rewrite walk speed. The flip waits until
+     * the kick is armed and the body is actually stuck in a shaft. */
+    const bool armed = g.kick_request;
     const bool shaft = in_shaft && g.built[index_of(AddonId::WallKick)];
-    MoveStep out = step_motion(in, false, g.kick_request, shaft);
+    MoveStep out = step_motion(in, false, armed && shaft, shaft);
     WallTouch touch;
     touch.vel_x = out.vel_x;
     touch.vel_z = out.vel_z;
     touch.stuck = stuck;
-    touch.in_shaft = in_shaft;
+    touch.in_shaft = in_shaft && armed;
     touch.built = g.built[index_of(AddonId::WallKick)];
     touch.already = out.kicked;
     const WallTouchOut contact = wall_contact(touch);
@@ -1380,7 +1383,9 @@ MoveStep addon_take_motion(int vel_x, int vel_z, bool in_shaft, int pos_x, int p
     out.vel_z = contact.vel_z;
     out.kicked = contact.kicked;
     g.kicked = out.kicked;
-    g.kick_request = false;
+    if (contact.kicked) {
+        g.kick_request = false;
+    }
     return out;
 }
 
