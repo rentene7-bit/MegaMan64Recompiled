@@ -203,8 +203,9 @@ bool special_weapon_owned(uint16_t owned, int index);
 /* Next owned special in that direction, or -1 when none is owned. */
 int next_owned_special(uint16_t owned, int current, int delta);
 bool weapon_switch_allowed(bool ui_menu, bool cutscene, bool scene_pad, bool text_open);
-/* Menu fields: weapon_right_no (+0x170), tbl_sel (+0x172), carry flag (+0x44F). */
-void weapon_equip_fields(int index, int& right_no, int& tbl_sel, int& carry);
+/* Menu fields: weapon_right_no (+0x170), tbl_sel (+0x172), carry (+0x44F),
+ * and the equip latch (+0x44E). Latch 0 is the pause menu's Normal Arm. */
+void weapon_equip_fields(int index, int& right_no, int& tbl_sel, int& carry, int& menu_latch);
 void request_weapon_cycle(int delta);
 int take_weapon_cycle_delta();
 int weapon_slot();

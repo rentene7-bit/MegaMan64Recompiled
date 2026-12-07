@@ -417,10 +417,15 @@ bool weapon_switch_allowed(bool ui_menu, bool cutscene, bool scene_pad, bool tex
     return !ui_menu && !cutscene && !scene_pad && !text_open;
 }
 
-void weapon_equip_fields(int index, int& right_no, int& tbl_sel, int& carry) {
+void weapon_equip_fields(int index, int& right_no, int& tbl_sel, int& carry, int& menu_latch) {
     right_no = index;
     tbl_sel = index;
-    carry = index > 0 ? 1 : 0;
+    /* +0x44F stays nonzero for a special so an area load copies tbl_sel.
+     * The stored value is the weapon index, which is what the menu can name. */
+    carry = index;
+    /* func_8001F3C8 forces weapon 0 when +0x44E is 0. That is the pause
+     * menu's Normal Arm line. A special keeps the same index. */
+    menu_latch = index >= 2 ? index : 0;
 }
 
 void request_weapon_cycle(int delta) {
