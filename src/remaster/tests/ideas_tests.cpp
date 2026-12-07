@@ -130,8 +130,11 @@ int run_idea_tests() {
     int right = 0;
     int table = 0;
     int carry = 0;
-    remaster::weapon_equip_fields(4, right, table, carry);
-    expect(right == 4 && table == 4 && carry == 1, "equip writes the menu's three fields");
+    int latch = 0;
+    remaster::weapon_equip_fields(4, right, table, carry, latch);
+    expect(right == 4 && table == 4 && carry == 4 && latch == 4, "a special writes the menu latch");
+    remaster::weapon_equip_fields(0, right, table, carry, latch);
+    expect(latch == 0 && carry == 0, "an empty equip stays the Normal Arm");
     expect(!remaster::weapon_switch_allowed(false, false, true, false), "a scene-controlled pad does not switch");
     expect(!remaster::weapon_switch_allowed(false, false, false, true), "an open text box does not switch");
     expect(remaster::weapon_switch_allowed(false, false, false, false), "field play can switch weapons");

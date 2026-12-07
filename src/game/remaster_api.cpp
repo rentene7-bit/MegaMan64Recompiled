@@ -312,9 +312,11 @@ void remember_player(uint8_t* rdram, int32_t player) {
             int right_no = 0;
             int tbl_sel = 0;
             int carry = 0;
-            remaster::weapon_equip_fields(next, right_no, tbl_sel, carry);
+            int menu_latch = 0;
+            remaster::weapon_equip_fields(next, right_no, tbl_sel, carry, menu_latch);
             MEM_BU(0x170, player) = static_cast<uint8_t>(right_no);
             MEM_BU(0x172, player) = static_cast<uint8_t>(tbl_sel);
+            MEM_BU(0x44E, player) = static_cast<uint8_t>(menu_latch);
             MEM_BU(0x44F, player) = static_cast<uint8_t>(carry);
             /* Menu confirm. sub_scrn.c plays Sound_call(SE_DECISION, 1, 0) and SE_DECISION is 0x82. */
             play_game_se(rdram, 0x82u, 1, 0);
@@ -1065,8 +1067,9 @@ extern "C" void remaster_addons_on_player(uint8_t* rdram, recomp_context* ctx) {
         raised_sig = span.signature;
     }
 
-    /* GfxContext at 0x802047F0, bgPrimRed/Green/Blue at +0xA4.
-     * The overlay fades back to the colour the game had, not to black. */
+    /* Fog colour is GfxContext +0x98 (0x80204888). The sky clear and the
+     * widescreen margin fill read bgPrim at +0xA4 (0x80204894) and stay on
+     * the game's colour. The tint fades back to the fog the game had. */
     struct TintHold {
         bool have_base = false;
         bool covered = false;
@@ -1090,9 +1093,9 @@ extern "C" void remaster_addons_on_player(uint8_t* rdram, recomp_context* ctx) {
     };
     if (tint.active) {
         if (!tint_hold.have_base) {
-            tint_hold.base_r = MEM_BU(0, guest_at(0x80204894));
-            tint_hold.base_g = MEM_BU(0, guest_at(0x80204895));
-            tint_hold.base_b = MEM_BU(0, guest_at(0x80204896));
+            tint_hold.base_r = MEM_BU(0, guest_at(remaster::addons::kSceneTintGuest));
+            tint_hold.base_g = MEM_BU(0, guest_at(remaster::addons::kSceneTintGuest + 1));
+            tint_hold.base_b = MEM_BU(0, guest_at(remaster::addons::kSceneTintGuest + 2));
             tint_hold.have_base = true;
         }
         tint_hold.shown_r = tint.r;
@@ -1109,9 +1112,9 @@ extern "C" void remaster_addons_on_player(uint8_t* rdram, recomp_context* ctx) {
         }
     }
     if (tint_hold.covered) {
-        MEM_BU(0, guest_at(0x80204894)) = static_cast<uint8_t>(tint_hold.shown_r);
-        MEM_BU(0, guest_at(0x80204895)) = static_cast<uint8_t>(tint_hold.shown_g);
-        MEM_BU(0, guest_at(0x80204896)) = static_cast<uint8_t>(tint_hold.shown_b);
+        MEM_BU(0, guest_at(remaster::addons::kSceneTintGuest)) = static_cast<uint8_t>(tint_hold.shown_r);
+        MEM_BU(0, guest_at(remaster::addons::kSceneTintGuest + 1)) = static_cast<uint8_t>(tint_hold.shown_g);
+        MEM_BU(0, guest_at(remaster::addons::kSceneTintGuest + 2)) = static_cast<uint8_t>(tint_hold.shown_b);
     }
     replay = remaster::addons::take_disc_replay();
     remaster::addon_feedback_take_se(pending_se);

@@ -128,6 +128,8 @@ struct State {
 };
 
 State g;
+bool g_disk_held = false;
+bool g_external_edit = false;
 
 int clamp_byte(int value) {
     return std::clamp(value, 0, 255);
@@ -234,6 +236,8 @@ const char* kJunk[] = {
 
 void reset() {
     g = State{};
+    g_disk_held = false;
+    g_external_edit = false;
     addon_feedback_reset();
 }
 
@@ -338,6 +342,21 @@ int contract_payout(int index) {
     if (index < 0 || index >= 6) return 0;
     return kContracts[index].payout;
 }
+bool guild_board(int area, int room) {
+    /* Entrance 0 is the tower. Entrance 2 is the chest room and entrance 3
+     * is the start-wall door; those are the opening ruin, not the board. */
+    return area == 0x00 && room == 0;
+}
+
+void note_external_edit() {
+    g_disk_held = true;
+    g_external_edit = true;
+}
+
+bool disk_save_held() {
+    return g_disk_held;
+}
+
 bool accept_contract(int index) {
     if (index < 0 || index >= 6 || g.contract >= 0) return false;
     g.contract = index;
@@ -1095,7 +1114,7 @@ void on_world(int area_id, int entrance, int play_frames) {
         g.delivery_time = 0;
         addon_feedback(39, kSeItem, "Courier run started.");
     }
-    if (area_id == 0x12 && request_rebuild()) {
+    if (area_id == 0x12 && !g_external_edit && request_rebuild()) {
         addon_feedback(35, kSeZenny, "Old City rebuild paid a stage.");
     }
     const int bot = servbot_in_area(area_id);
@@ -1121,6 +1140,10 @@ void on_world(int area_id, int entrance, int play_frames) {
 int room_serial() { return g.room_serial; }
 
 void on_field_action(int area, int room, uint16_t pressed) {
+    if (g_external_edit) {
+        g_external_edit = false;
+        return;
+    }
     if ((pressed & kActionButton) == 0) return;
     if (area == 0x1A && g.collapse) {
         if (escape_collapse()) addon_feedback(25, kSeZenny, "Climbed out. The dig is banked.", true);
@@ -1136,7 +1159,7 @@ void on_field_action(int area, int room, uint16_t pressed) {
             }
         }
     }
-    if (area == 0x00) {
+    if (guild_board(area, room)) {
         if (g.contract >= 0 && g.contract_progress >= kContracts[g.contract].goal) {
             if (turn_in_contract()) addon_feedback(33, kSeZenny, "Guild contract paid.", true);
             return;
@@ -1738,6 +1761,7 @@ bool deserialize(const std::string& text) {
 }
 
 bool save_to_folder(const std::string& folder) {
+    if (g_disk_held) return true;
     if (folder.empty()) return false;
     std::lock_guard<std::recursive_mutex> lock(g_save_mu);
     if (g_bound_ready) g_blobs[g_bound_key] = serialize();

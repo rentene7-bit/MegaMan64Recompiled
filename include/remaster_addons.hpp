@@ -105,6 +105,10 @@ bool spend_zenny(int amount);
 void grant_zenny(int amount);
 void note_area(int area, int entrance);
 int area();
+/* Fog RGB at GfxContext+0x98. The sky clear and margin fill stay at 0x80204894. */
+constexpr uint32_t kSceneTintGuest = 0x80204888u;
+constexpr uint32_t kSkyClearGuest = 0x80204894u;
+
 void on_world(int area_id, int entrance, int play_frames);
 int on_hurt(int victim_key, bool victim_is_player, int damage);
 /* Clamp a player HP drop while the sunken rooms are active. */
@@ -409,6 +413,12 @@ CastUpdate update_cast(bool on_shore, uint16_t pressed, uint16_t held, uint16_t 
 
 /* Field calls from the player hook (func_80069A64) and the enemy update
  * (func_8004BFB0). C-down is the action bit already used for fishing. */
+/* Area 0 is the opening ruin and the guild tower. The board is entrance 0. */
+bool guild_board(int area, int room);
+/* A dev-room write. Skips the next payout pass and stops the add-on file write. */
+void note_external_edit();
+bool disk_save_held();
+
 void on_field_action(int area, int room, uint16_t pressed);
 struct EliteApply {
     bool used = false;

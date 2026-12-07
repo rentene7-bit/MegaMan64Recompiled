@@ -260,6 +260,7 @@ int run_addon_b_tests() {
     expect(!request_rebuild(), "the next stage waits for more zenny");
     expect(zenny() == 500, "the rubble stage costs 2000");
     expect(scene_tint().active && scene_tint().r == 150, "the rebuild warms the scene");
+    expect(kSceneTintGuest == 0x80204888u && kSkyClearGuest == 0x80204894u, "the rebuild tint is fog, not the sky clear");
     expect(settle_zenny(2500) == 500, "the game zenny is charged the stage cost");
     reset();
     set_tool_hooks(ToolHooks{true, true, false, true});
@@ -416,6 +417,21 @@ int run_addon_b_tests() {
     expect(start_collapse(10, 1.0), "a collapse can still start");
     int quiet = -1;
     expect(!remaster::addon_feedback_take_se(quiet), "collapse has no world trigger, so it does not pretend to play");
+
+    reset();
+    expect(!guild_board(0x00, 3), "the start-wall door is the ruin, not the guild board");
+    expect(guild_board(0x00, 0), "the tower entrance is the guild board");
+    on_field_action(0x00, 3, kActionButton);
+    expect(active_contract() < 0, "C-down in the ruin does not take a contract");
+    expect(remaster::addon_feedback_line().find("burrowers") == std::string::npos, "the ruin does not show the guild cue");
+    on_field_action(0x00, 0, kActionButton);
+    expect(active_contract() == 0, "C-down at the tower takes the first contract");
+    note_external_edit();
+    expect(disk_save_held(), "a dev edit does not write the add-on file");
+    const int zenny_before_edit = zenny();
+    on_field_action(0x00, 0, kActionButton);
+    expect(zenny() == zenny_before_edit, "a dev edit does not pay the photo job");
+    expect(save_to_folder(""), "a held save does not open the add-on file");
 
     if (g_failed != 0) {
         std::cerr << g_failed << " failed\n";
