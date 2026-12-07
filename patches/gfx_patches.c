@@ -471,11 +471,12 @@ void recomp_interp(u32 id) {
 }
 
 extern s32 D_801BC654_197A54; //Current Cutscene Pointer
+extern s8 D_80204A6D_1DFE6D; // player +0xBD, the scene lock
 s32 sPreviousCutscene = NULL;
 void recomp_check_camera_jump() {
-    /* Nonzero is not enough. After the intro the pointer stays on the
-     * finished script's end marker while +0xBD is clear. */
-    s32 cutscene_active = cutscene_script_running((unsigned)D_801BC654_197A54);
+    /* The pointer stays nonzero after the intro. Start-skip leaves one
+     * address and a natural end leaves another. The scene byte decides. */
+    s32 cutscene_active = cutscene_blocks_control((unsigned)D_801BC654_197A54, (unsigned)(u8)D_80204A6D_1DFE6D);
     remaster_set_cutscene_active(cutscene_active);
     if (cutscene_active && remaster_consume_cutscene_skip()) {
         /* Finishes the fade that is already on screen. It does not advance the

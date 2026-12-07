@@ -134,6 +134,11 @@ int run_idea_tests() {
     expect(right == 4 && table == 4 && carry == 4 && latch == 4, "a special writes the menu latch");
     remaster::weapon_equip_fields(0, right, table, carry, latch);
     expect(latch == 0 && carry == 0, "an empty equip stays the Normal Arm");
+    expect(remaster::weapon_menu_cursor(0) == 0, "no special opens the weapons page on Normal Arm");
+    expect(remaster::weapon_menu_cursor(3) == 2, "weapon 3 is the second special row, not Normal Arm");
+    remaster::set_upscale_quality(remaster::UpscaleQuality::X2);
+    expect(std::string(remaster::upscale_quality_name(remaster::upscale_quality())) == "x2", "a config save writes the live upscale");
+    expect(remaster::set_upscale_quality_name("x2") && remaster::upscale_quality() == remaster::UpscaleQuality::X2, "loading x2 does not force Off");
     expect(!remaster::weapon_switch_allowed(false, false, true, false), "a scene-controlled pad does not switch");
     expect(!remaster::weapon_switch_allowed(false, false, false, true), "an open text box does not switch");
     expect(remaster::weapon_switch_allowed(false, false, false, false), "field play can switch weapons");

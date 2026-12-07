@@ -366,9 +366,10 @@ void test_presentation() {
     expect(ui_cursor_bytes(1) == UI_ELEMENT_BYTES, "one gauge element does not leave stale slots");
     expect(ui_cursor_bytes(3) == 3 * UI_ELEMENT_BYTES, "three submits cover three elements");
 
-    expect(!cutscene_script_running(0), "no script is not a cutscene");
-    expect(!cutscene_script_running(MM64R_CUTSCENE_SCRIPT_END), "the finished script marker is not a cutscene");
-    expect(cutscene_script_running(0x80200000u), "a live script pointer is a cutscene");
+    expect(!cutscene_blocks_control(0, 0), "no scene lock is not a cutscene");
+    expect(!cutscene_blocks_control(0x8023DD24u, 0), "a natural end does not block controls");
+    expect(!cutscene_blocks_control(0x8023DC9Cu, 0), "a start-skip leftover does not block controls");
+    expect(cutscene_blocks_control(0x8023DC9Cu, MM64R_SCENE_LOCK), "a scene lock still blocks during a skip pointer");
     expect(!moji_box_open(0x00508000u), "a closed message slot is not a text box");
     expect(moji_box_open(MM64R_MOJI_TASK_ON), "the message task bit is an open text box");
     expect(!remaster::cutscene_skip_enabled(), "intro skip stays off until the script advance exists");

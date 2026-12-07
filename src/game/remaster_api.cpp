@@ -41,8 +41,8 @@ void remember_player(uint8_t* rdram, int32_t player) {
             break;
         }
     }
-    const bool scene_pad = (MEM_BU(0xBD, player) & 0x60) != 0;
-    if (delta != 0 && remaster::weapon_switch_allowed(recompui::is_context_capturing_input(), remaster::cutscene_active(), scene_pad, text_open)) {
+    const bool scene_pad = (MEM_BU(0xBD, player) & MM64R_SCENE_LOCK) != 0;
+    if (delta != 0 && remaster::weapon_switch_allowed(recompui::is_context_capturing_input(), false, scene_pad, text_open)) {
         const uint16_t owned = MEM_HU(0, static_cast<int64_t>(static_cast<int32_t>(0x80205640u)));
         const int current = MEM_BU(0x170, player);
         const int next = remaster::next_owned_special(owned, current, delta);
@@ -59,6 +59,19 @@ void remember_player(uint8_t* rdram, int32_t player) {
         }
     }
     remaster::note_equipped_weapon(MEM_BU(0x170, player));
+    /* Task 1 message 0x2F is the R-ARM weapons page. Its cursor is sel_71,
+     * not +0x170. The page opens that cursor on Normal Arm unless we move it.
+     * Two frames covers the message command clearing the cursor on open. */
+    static int menu_seeds = 0;
+    const int64_t menu = static_cast<int64_t>(static_cast<int32_t>(0x801D8870u + 0xC4u));
+    if (MEM_HU(0xC2, menu) != 0x2F) {
+        menu_seeds = 0;
+    } else if (menu_seeds < 2) {
+        const int cursor = remaster::weapon_menu_cursor(MEM_BU(0x170, player));
+        MEM_BU(0x71, menu) = static_cast<uint8_t>(cursor);
+        MEM_BU(0x79, menu) = static_cast<uint8_t>(cursor);
+        menu_seeds += 1;
+    }
 }
 
 } // namespace

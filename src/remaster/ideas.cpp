@@ -428,6 +428,13 @@ void weapon_equip_fields(int index, int& right_no, int& tbl_sel, int& carry, int
     menu_latch = index >= 2 ? index : 0;
 }
 
+int weapon_menu_cursor(int equipped) {
+    if (equipped < 2) {
+        return 0;
+    }
+    return equipped - 1;
+}
+
 void request_weapon_cycle(int delta) {
     if (delta == 0) {
         return;

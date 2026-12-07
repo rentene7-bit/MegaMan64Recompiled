@@ -206,6 +206,9 @@ bool weapon_switch_allowed(bool ui_menu, bool cutscene, bool scene_pad, bool tex
 /* Menu fields: weapon_right_no (+0x170), tbl_sel (+0x172), carry (+0x44F),
  * and the equip latch (+0x44E). Latch 0 is the pause menu's Normal Arm. */
 void weapon_equip_fields(int index, int& right_no, int& tbl_sel, int& carry, int& menu_latch);
+/* Row on the R-ARM weapons page. 0 is Normal Arm. A special index N is row N-1,
+ * because the list skips the buster and the page does slot = cursor + 1. */
+int weapon_menu_cursor(int equipped);
 void request_weapon_cycle(int delta);
 int take_weapon_cycle_delta();
 int weapon_slot();
