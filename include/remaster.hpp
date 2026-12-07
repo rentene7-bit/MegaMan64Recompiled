@@ -236,6 +236,18 @@ void weapon_equip_fields(int index, int& right_no, int& tbl_sel, int& carry, int
 /* Row on the R-ARM weapons page. 0 is Normal Arm. A special index N is row N-1,
  * because the list skips the buster and the page does slot = cursor + 1. */
 int weapon_menu_cursor(int equipped);
+/* Messages the weapon screen starts: the list (0x2F) and the status popup
+ * (0x5C when a special is equipped, 0x5D for Normal Arm, then the confirms). */
+bool weapon_page_message(int mes);
+struct WeaponPageStep {
+    bool write = false;
+    int cursor = 0;
+    bool user = false;
+    int prev = -1;
+};
+/* sel 0 is the page's own reset, including after the status popup. A move to
+ * any other row hands the cursor to the player until the page closes. */
+WeaponPageStep step_weapon_page(bool page, int sel, int equipped, bool user, int prev);
 void request_weapon_cycle(int delta);
 int take_weapon_cycle_delta();
 int weapon_slot();
