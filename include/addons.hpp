@@ -336,6 +336,9 @@ AddonEdit addon_settle_vault(int area, int room);
 void addon_bind_story(const std::string& key);
 void addon_mark_config_dirty();
 bool addon_take_config_dirty();
+/* A dev-room edit. Drops a pending general.json write and ignores new ones. */
+void addon_hold_config_save();
+bool addon_config_save_held();
 void addon_note_player_shot();
 bool addon_take_player_shot();
 bool addon_resonance_on();

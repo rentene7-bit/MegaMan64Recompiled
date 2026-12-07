@@ -1,5 +1,6 @@
 #include "remaster_addons.hpp"
 #include "addon_feedback.hpp"
+#include "addons.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -351,6 +352,7 @@ bool guild_board(int area, int room) {
 void note_external_edit() {
     g_disk_held = true;
     g_external_edit = true;
+    addon_hold_config_save();
 }
 
 bool disk_save_held() {
