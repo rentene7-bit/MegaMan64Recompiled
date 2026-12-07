@@ -4,7 +4,6 @@
 #include "recomp_ui.h"
 #include "remaster.hpp"
 #include "life_gauge.h"
-#include "play_gate.h"
 #include "remaster_addons.hpp"
 #include "addons.hpp"
 #include "addon_feedback.hpp"
@@ -127,10 +126,10 @@ void play_game_se(uint8_t* rdram, uint32_t id, int32_t arg1, int32_t arg2) {
 }
 
 bool control_blocked(uint8_t* rdram, int32_t player) {
-    if (recompui::is_context_capturing_input() || remaster::cutscene_active()) {
+    if (recompui::is_context_capturing_input()) {
         return true;
     }
-    if (guest_ram(player) && (MEM_BU(0xBD, player) & 0x60) != 0) {
+    if (guest_ram(player) && cutscene_blocks_control(0, static_cast<unsigned>(MEM_BU(0xBD, player)))) {
         return true;
     }
     for (int slot = 0; slot < 5; ++slot) {
@@ -322,6 +321,19 @@ void remember_player(uint8_t* rdram, int32_t player) {
         }
     }
     remaster::note_equipped_weapon(MEM_BU(0x170, player));
+    /* Task 1 message 0x2F is the R-ARM weapons page. Its cursor is sel_71,
+     * not +0x170. The page opens that cursor on Normal Arm unless we move it.
+     * Two frames covers the message command clearing the cursor on open. */
+    static int menu_seeds = 0;
+    const int64_t menu = static_cast<int64_t>(static_cast<int32_t>(0x801D8870u + 0xC4u));
+    if (MEM_HU(0xC2, menu) != 0x2F) {
+        menu_seeds = 0;
+    } else if (menu_seeds < 2) {
+        const int cursor = remaster::weapon_menu_cursor(MEM_BU(0x170, player));
+        MEM_BU(0x71, menu) = static_cast<uint8_t>(cursor);
+        MEM_BU(0x79, menu) = static_cast<uint8_t>(cursor);
+        menu_seeds += 1;
+    }
     nudge_pickups(rdram, player);
     note_lock_on(rdram);
 }
