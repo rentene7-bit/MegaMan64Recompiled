@@ -105,6 +105,10 @@ bool spend_zenny(int amount);
 void grant_zenny(int amount);
 void note_area(int area, int entrance);
 int area();
+/* Fog RGB at GfxContext+0x98. The sky clear and margin fill stay at 0x80204894. */
+constexpr uint32_t kSceneTintGuest = 0x80204888u;
+constexpr uint32_t kSkyClearGuest = 0x80204894u;
+
 void on_world(int area_id, int entrance, int play_frames);
 int on_hurt(int victim_key, bool victim_is_player, int damage);
 /* Clamp a player HP drop while the sunken rooms are active. */
