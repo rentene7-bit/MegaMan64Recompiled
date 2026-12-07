@@ -436,6 +436,10 @@ bool cutscene_skip_enabled() {
 }
 
 void request_cutscene_skip() {
+    /* Backspace and the controller Back button call this. The option defaults
+     * off. While it is on, the only effect is to finish a fade that is already
+     * on screen. The intro script advance is not identified, so this does not
+     * skip the cutscene. */
     if (g_cutscene_skip.load()) {
         g_skip_request.store(true);
     }
