@@ -13,7 +13,7 @@
 namespace remaster::dev_room {
 
 /* SDL scancodes. Tests pass these without linking SDL. */
-constexpr int kKeyF10 = 69;
+constexpr int kKeyF10 = 67;
 constexpr int kKeyReturn = 40;
 constexpr int kKeyEscape = 41;
 constexpr int kKeyRight = 79;

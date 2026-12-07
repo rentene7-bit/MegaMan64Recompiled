@@ -697,8 +697,8 @@ struct DevMem : remaster::guest::GuestMem {
 
 void test_dev_room() {
     using remaster::dev_room::kKeyDown;
-    using remaster::dev_room::kKeyF10;
     using remaster::dev_room::kKeyReturn;
+    expect(remaster::dev_room::kKeyF10 == 67, "F10 is SDL scancode 67");
     char arg0[] = "mm64";
     char flag[] = "--dev-room";
     char* with_flag[] = {arg0, flag};
@@ -711,7 +711,8 @@ void test_dev_room() {
     remaster::addon_reset();
     remaster::addons::reset();
     remaster::dev_room::set_enabled(false);
-    expect(!remaster::dev_room::note_key(kKeyF10), "F10 does nothing without the flag");
+    expect(!remaster::dev_room::note_key(67), "scancode 67 does nothing without the flag");
+    expect(!remaster::dev_room::note_key(69), "F12 does nothing without the flag");
     expect(!remaster::dev_room::menu_open(), "the menu stays closed without the flag");
     expect(remaster::dev_room::line().empty(), "the overlay is empty without the flag");
     DevMem blocked;
@@ -728,7 +729,8 @@ void test_dev_room() {
     expect((half & remaster::weapon_ownership_bit(15)) == 0, "index 15 stays clear");
 
     remaster::dev_room::set_enabled(true);
-    expect(remaster::dev_room::note_key(kKeyF10), "F10 opens the menu when the flag is on");
+    expect(remaster::dev_room::note_key(67), "scancode 67 opens the menu when the flag is on");
+    expect(remaster::dev_room::note_key(26), "an unused key is consumed while the menu is open");
     expect(remaster::dev_room::menu_open(), "the menu is open");
     expect(remaster::dev_room::line().find("Grant special weapons") != std::string::npos, "the first row is weapons");
     DevMem mem;
@@ -741,6 +743,7 @@ void test_dev_room() {
     remaster::dev_room::note_key(kKeyReturn);
     remaster::dev_room::apply(mem);
     expect(mem.read_u16(remaster::kZennyGuest) == 65535, "zenny is the full halfword");
+    expect(remaster::addons::disk_save_held(), "dev zenny stays out of remaster-addons-b.txt");
 
     remaster::dev_room::note_key(kKeyDown);
     remaster::dev_room::note_key(kKeyReturn);
@@ -756,10 +759,16 @@ void test_dev_room() {
     expect(remaster::addons::tool_hooks().grapple, "the host grapple hook is on");
 
     mem.write_s16(remaster::kHpGuest, 12);
+    mem.write_s16(0x80204A60u, 80);
     remaster::dev_room::note_key(kKeyDown);
     remaster::dev_room::note_key(kKeyReturn);
     remaster::dev_room::apply(mem);
-    expect(mem.read_s16(remaster::kHpGuest) == 160, "health refills to 160");
+    expect(mem.read_s16(remaster::kHpGuest) == 80, "health refills to the player's max");
+    mem.write_s16(0x80204A60u, 160);
+    mem.write_s16(remaster::kHpGuest, 12);
+    remaster::dev_room::note_key(kKeyReturn);
+    remaster::dev_room::apply(mem);
+    expect(mem.read_s16(remaster::kHpGuest) == 160, "a 160 max still refills to 160");
     mem.write_s16(remaster::kHpGuest, 200);
     remaster::dev_room::note_key(kKeyReturn);
     remaster::dev_room::apply(mem);

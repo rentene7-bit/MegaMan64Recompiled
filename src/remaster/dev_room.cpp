@@ -242,7 +242,9 @@ bool note_key(int scancode) {
         confirm_row();
         return true;
     }
-    return false;
+    /* Every key is part of the menu while it is open, including ones it
+     * does not use. Otherwise Enter and the arrows reach the game. */
+    return true;
 }
 
 bool note_pad(int button, bool down) {
@@ -287,7 +289,7 @@ bool note_pad(int button, bool down) {
         confirm_row();
         return true;
     }
-    return false;
+    return true;
 }
 
 void apply(remaster::guest::GuestMem& mem) {
@@ -299,6 +301,9 @@ void apply(remaster::guest::GuestMem& mem) {
     if (action == 0) {
         return;
     }
+    /* RAM only. The edit also skips this frame's add-on payouts, so max
+     * zenny does not complete a photo job or a guild contract. */
+    remaster::addons::note_external_edit();
     const int row = action - 1;
     if (row == Weapons) {
         const uint16_t half = static_cast<uint16_t>(mem.read_u16(kWeaponGuest) | special_weapon_half());
@@ -323,10 +328,17 @@ void apply(remaster::guest::GuestMem& mem) {
         return;
     }
     if (row == Health) {
+        /* player+0xB0 is the spawn twin of +0x6E. Writing past it draws an
+         * extra life-gauge segment. */
+        constexpr uint32_t kHpMaxGuest = 0x80204A60u;
         const int hp = mem.read_s16(kHpGuest);
-        if (hp < 160) {
-            mem.write_s16(kHpGuest, 160);
-            set_status("Health set to 160.");
+        int cap = mem.read_s16(kHpMaxGuest);
+        if (cap < 1) {
+            cap = hp;
+        }
+        if (hp < cap) {
+            mem.write_s16(kHpGuest, static_cast<int16_t>(cap));
+            set_status("Health refilled to max.");
         } else {
             set_status("Health already full.");
         }
