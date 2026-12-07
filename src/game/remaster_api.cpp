@@ -311,9 +311,11 @@ void remember_player(uint8_t* rdram, int32_t player) {
             int right_no = 0;
             int tbl_sel = 0;
             int carry = 0;
-            remaster::weapon_equip_fields(next, right_no, tbl_sel, carry);
+            int menu_latch = 0;
+            remaster::weapon_equip_fields(next, right_no, tbl_sel, carry, menu_latch);
             MEM_BU(0x170, player) = static_cast<uint8_t>(right_no);
             MEM_BU(0x172, player) = static_cast<uint8_t>(tbl_sel);
+            MEM_BU(0x44E, player) = static_cast<uint8_t>(menu_latch);
             MEM_BU(0x44F, player) = static_cast<uint8_t>(carry);
             /* Menu confirm. sub_scrn.c plays Sound_call(SE_DECISION, 1, 0) and SE_DECISION is 0x82. */
             play_game_se(rdram, 0x82u, 1, 0);
