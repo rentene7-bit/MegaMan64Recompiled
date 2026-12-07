@@ -123,6 +123,7 @@ std::recursive_mutex g_mu;
 std::map<std::string, StoryFlags> g_stories;
 std::string g_story_key;
 std::atomic<bool> g_config_dirty{false};
+std::atomic<bool> g_config_hold{false};
 std::atomic<int> g_confirm{0};
 
 struct Lock {
@@ -1666,11 +1667,27 @@ bool addon_resonance_on() {
     return g.built[index] && g.level[index] > 0;
 }
 
+void addon_hold_config_save() {
+    g_config_hold.store(true);
+    g_config_dirty.store(false);
+}
+
+bool addon_config_save_held() {
+    return g_config_hold.load();
+}
+
 void addon_mark_config_dirty() {
+    if (g_config_hold.load()) {
+        return;
+    }
     g_config_dirty.store(true);
 }
 
 bool addon_take_config_dirty() {
+    if (g_config_hold.load()) {
+        g_config_dirty.store(false);
+        return false;
+    }
     return g_config_dirty.exchange(false);
 }
 

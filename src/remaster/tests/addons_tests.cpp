@@ -572,5 +572,9 @@ int run_addon_tests() {
     remaster::addons::on_field_action(0x12, 1, remaster::addons::kActionButton);
     expect(remaster::addon_feedback_line().find("arm mesh") != std::string::npos, "paint says the arm mesh is unchanged");
 
+    addon_hold_config_save();
+    addon_mark_config_dirty();
+    expect(addon_config_save_held() && !addon_take_config_dirty(), "a dev edit does not queue general.json");
+
     return g_failed;
 }
