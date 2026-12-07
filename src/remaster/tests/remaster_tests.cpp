@@ -367,6 +367,8 @@ void test_presentation() {
     expect(!life_gauge_accept_draw(0, &gauge_frame), "the walking state does not append a second life gauge");
     expect(!life_gauge_accept_draw(0, &gauge_frame), "a third submit in that frame is dropped");
     expect(life_gauge_accept_draw(1, &gauge_frame), "the next rendered frame draws the life gauge once");
+    expect(ui_cursor_bytes(1) == UI_ELEMENT_BYTES, "one gauge element does not leave stale slots");
+    expect(ui_cursor_bytes(3) == 3 * UI_ELEMENT_BYTES, "three submits cover three elements");
 
     uint8_t matrix[64] = {};
     int16_t xx = 1;

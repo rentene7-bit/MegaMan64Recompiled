@@ -215,6 +215,9 @@ RECOMP_PATCH void func_800276EC_2AEC(s32 arg0) {
     var_a2 = 0;
     if (arg0 < 2) {
         D_801BC17C_19757C += 1;
+        /* Host generation for the life-gauge gate. A static in the gauge
+         * function does not keep its value after recompilation. */
+        remaster_note_frame();
         gfxContextIndex = 0;
         func_8002CAD0_7ED0();
         gfxContext = &D_802047F0_1DFBF0;
@@ -273,6 +276,23 @@ RECOMP_PATCH void func_800276EC_2AEC(s32 arg0) {
                 lrx = gfxContext->lrx + 1;
                 lry = gfxContext->lry + 1;
                 gDPSetScissor(D_801A90F0_1844F0++, G_SC_NON_INTERLACE, ulx, uly, lrx, lry);
+                /* The life gauge is anchored to the widescreen left edge, outside
+                 * the game's scissor. Fill that margin or the previous frame's
+                 * gauge stays in the color target. */
+                if ((s_remaster_flags & REMASTER_FLAG_WIDESCREEN) != 0) {
+                    gEXPushScissor(D_801A90F0_1844F0++);
+                    gEXSetScissor(D_801A90F0_1844F0++, G_SC_NON_INTERLACE, G_EX_ORIGIN_LEFT, G_EX_ORIGIN_RIGHT, 0, 0, 0, SCREEN_HEIGHT);
+                    gEXSetRectAlign(D_801A90F0_1844F0++, G_EX_ORIGIN_LEFT, G_EX_ORIGIN_RIGHT, 0, 0, 0, 0);
+                    gDPSetCycleType(D_801A90F0_1844F0++, G_CYC_FILL);
+                    gDPSetColorImage(D_801A90F0_1844F0++, G_IM_FMT_RGBA, G_IM_SIZ_16b, D_800A6C9A_8209A,
+                                     osVirtualToPhysical(D_80210980_1EBD80));
+                    gDPSetFillColor(D_801A90F0_1844F0++,
+                                    FILL_COLOR(gfxContext->bgPrimRed, gfxContext->bgPrimGreen, gfxContext->bgPrimBlue));
+                    gDPFillRectangle(D_801A90F0_1844F0++, 0, 0, D_800A6C9A_8209A - 1, D_800A6C9C_8209C - 1);
+                    gDPPipeSync(D_801A90F0_1844F0++);
+                    gEXSetRectAlign(D_801A90F0_1844F0++, G_EX_ORIGIN_NONE, G_EX_ORIGIN_NONE, 0, 0, 0, 0);
+                    gEXPopScissor(D_801A90F0_1844F0++);
+                }
                 /* Keep the game's top and bottom. Widen only a full-width rect. */
                 if (gfxContextIndex == 0 && ulx == 0 && lrx >= SCREEN_WIDTH && (s_remaster_flags & REMASTER_FLAG_WIDESCREEN) != 0) {
                     float original_aspect = (float)SCREEN_WIDTH / (float)SCREEN_HEIGHT;
