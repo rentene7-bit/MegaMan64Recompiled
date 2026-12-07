@@ -254,6 +254,11 @@ struct MoveStep {
     bool kicked = false;
 };
 
+/* Area 0 is the Guild and the first ruin. A built Wall Kick must not treat it as a shaft. */
+inline bool shaft_area(int area) {
+    return area == 0x13 || area == 0x1A;
+}
+
 MoveStep step_motion(MoveStep in, bool want_dash, bool want_kick, bool in_shaft);
 /* The move wrapper func_8006FC34 is after spd is loaded and before Obj_pos_set.
  * A boost applied to its arguments is what the collision sweep sees. */

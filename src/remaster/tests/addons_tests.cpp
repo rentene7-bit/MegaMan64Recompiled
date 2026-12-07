@@ -3,6 +3,7 @@
 #include "addon_tools.hpp"
 #include "tally.hpp"
 #include "remaster_addons.hpp"
+#include "play_gate.h"
 
 #include <iostream>
 #include <string>
@@ -215,6 +216,34 @@ int run_addon_tests() {
     expect(kick.vel_z == 12 && kick.kicked, "wall kick only fires in a shaft");
     MoveStep blocked = step_motion(MoveStep{}, false, true, false);
     expect(blocked.vel_z == 0 && !blocked.kicked, "wall kick does not fire in an old room");
+    expect(!shaft_area(0), "area 0 is the guild, not a shaft");
+    expect(shaft_area(0x13) && shaft_area(0x1A), "the marked ruins are the shaft areas");
+    expect(!moji_box_open(0x00508000u), "a closed message word does not block controls");
+
+    addon_reset();
+    world = rich();
+    addon_command(AddonVerb::FindJunk, AddonId::WallKick, world);
+    addon_command(AddonVerb::Build, AddonId::WallKick, world);
+    MoveStep guild = addon_take_motion(512, 0, shaft_area(0), 10, 20);
+    expect(guild.vel_x == 512, "a built wall kick leaves the guild walk alone");
+    MoveStep guild_again = addon_take_motion(512, 0, shaft_area(0), 10, 20);
+    expect(guild_again.vel_x == 512, "a second guild sample does not reverse walk speed");
+
+    addon_reset();
+    world = rich();
+    addon_command(AddonVerb::FindJunk, AddonId::Dash, world);
+    addon_command(AddonVerb::Build, AddonId::Dash, world);
+    addon_command(AddonVerb::UseGear, AddonId::Dash, world);
+    addon_take_motion(0, 0, false, 1, 1);
+    LocalBoost kept = take_local_boost(true);
+    expect(kept.add_x == 0x18 && kept.sound_id == 0x8C, "the player entry does not cancel the dash");
+    addon_reset();
+    addon_command(AddonVerb::FindJunk, AddonId::Grapple, world);
+    addon_command(AddonVerb::Build, AddonId::Grapple, world);
+    addon_command(AddonVerb::UseGear, AddonId::Grapple, world);
+    addon_take_motion(0, 0, false, 2, 2);
+    LocalBoost yank = take_local_boost(true);
+    expect(yank.add_x == 0x18 && yank.sound_id == 0x9F, "the player entry does not cancel the grapple");
 
     addon_reset();
     world = rich();

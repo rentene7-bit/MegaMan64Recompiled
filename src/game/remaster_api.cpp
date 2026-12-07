@@ -1,3 +1,4 @@
+#include "play_gate.h"
 #include "recomp.h"
 #include "librecomp/helpers.hpp"
 #include "recomp_ui.h"
