@@ -260,6 +260,7 @@ int run_addon_b_tests() {
     expect(!request_rebuild(), "the next stage waits for more zenny");
     expect(zenny() == 500, "the rubble stage costs 2000");
     expect(scene_tint().active && scene_tint().r == 150, "the rebuild warms the scene");
+    expect(kSceneTintGuest == 0x80204888u && kSkyClearGuest == 0x80204894u, "the rebuild tint is fog, not the sky clear");
     expect(settle_zenny(2500) == 500, "the game zenny is charged the stage cost");
     reset();
     set_tool_hooks(ToolHooks{true, true, false, true});
