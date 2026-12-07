@@ -1,3 +1,4 @@
+#include "play_gate.h"
 #include "recomp.h"
 #include "librecomp/helpers.hpp"
 #include "recomp_ui.h"
@@ -162,7 +163,7 @@ void remember_player(uint8_t* rdram, int32_t player) {
     if (remaster::addon_charge_built()) {
         MEM_BU(0, guest_at(remaster::kPartByteGuest + 1u)) = 0;
     }
-    const bool shaft = world.area == 0 || world.area == 0x13 || world.area == 0x1A;
+    const bool shaft = remaster::shaft_area(world.area);
     const int vel_x = MEM_H(0x44, player);
     const int vel_z = MEM_H(0x48, player);
     const remaster::MoveStep step = remaster::addon_take_motion(
@@ -222,7 +223,7 @@ void remember_player(uint8_t* rdram, int32_t player) {
     bool text_open = false;
     for (int slot = 0; slot < 5; ++slot) {
         const int64_t work = static_cast<int64_t>(static_cast<int32_t>(0x801D8870u + static_cast<uint32_t>(slot) * 0xC4u));
-        if (MEM_W(0, work) != 0) {
+        if (moji_box_open(static_cast<unsigned>(MEM_W(0, work)))) {
             text_open = true;
             break;
         }

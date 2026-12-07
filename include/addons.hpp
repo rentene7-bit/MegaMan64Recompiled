@@ -254,6 +254,11 @@ struct MoveStep {
     bool kicked = false;
 };
 
+/* Area 0 is the Guild and the first ruin. A built Wall Kick must not treat it as a shaft. */
+inline bool shaft_area(int area) {
+    return area == 0x13 || area == 0x1A;
+}
+
 MoveStep step_motion(MoveStep in, bool want_dash, bool want_kick, bool in_shaft);
 /* False: the player hook is func_80069A64's entry, before old is saved and
  * before the state handler assigns spd. A speed or position write there is
