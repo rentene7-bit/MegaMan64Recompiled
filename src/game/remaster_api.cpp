@@ -2,6 +2,7 @@
 #include "librecomp/helpers.hpp"
 #include "recomp_ui.h"
 #include "remaster.hpp"
+#include "life_gauge.h"
 #ifdef MM64R_RESEARCH
 #include "research.hpp"
 #endif
@@ -126,6 +127,22 @@ extern "C" void remaster_fade_steps(uint8_t* rdram, recomp_context* ctx) {
 
 extern "C" void remaster_bilerp_mode(uint8_t* rdram, recomp_context* ctx) {
     _return(ctx, remaster::bilerp_mode());
+}
+
+/* Incremented once per rendered frame. The gauge gate reads it. A static
+ * inside the recompiled gauge function does not keep its value. */
+static int g_present_generation = 0;
+static int g_life_gauge_generation = -1;
+
+extern "C" void remaster_note_frame(uint8_t* rdram, recomp_context* ctx) {
+    (void)rdram;
+    (void)ctx;
+    g_present_generation++;
+}
+
+extern "C" void remaster_begin_life_gauge(uint8_t* rdram, recomp_context* ctx) {
+    (void)rdram;
+    _return(ctx, life_gauge_accept_draw(g_present_generation, &g_life_gauge_generation));
 }
 
 int16_t read_swapped_s16(const void* pointer) {
