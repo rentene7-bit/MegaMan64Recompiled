@@ -433,6 +433,10 @@ std::recursive_mutex& state_mutex();
 std::vector<ItemReport> reports();
 std::string checklist();
 
+/* Dev-room test list. Fires the host entry for add-ons 24-46. Does not save. */
+const char* dev_addon_name(int number);
+std::string dev_trigger(int number);
+
 } // namespace remaster::addons
 
 #endif

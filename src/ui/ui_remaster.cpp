@@ -1,6 +1,7 @@
 #include "remaster_ui.h"
 
 #include "addons.hpp"
+#include "dev_room.hpp"
 #include "recomp_ui.h"
 #include "zelda_config.h"
 #include "zelda_support.h"
@@ -79,6 +80,10 @@ void update_addon_hud(bool game_started) {
         hud_ready = true;
     }
     std::string line = game_started ? remaster::addon_hud_line() : std::string();
+    const std::string dev_line = remaster::dev_room::line();
+    if (!dev_line.empty()) {
+        line = dev_line + (line.empty() ? "" : "  |  ") + line;
+    }
 #ifdef MM64R_RESEARCH
     if (game_started) {
         const char* menu = mm64r::warp_menu_line();

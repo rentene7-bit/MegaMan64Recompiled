@@ -110,6 +110,10 @@ void addon_reset();
 /* Flag id for a built tool, or -1. */
 int addon_built_flag(AddonId id);
 
+/* Dev-room grant. Sets the same built bit the game reads, including dash and grapple. */
+void addon_force_built(AddonId id);
+void addon_force_all_built();
+
 /* Buster shot halfwords written by func_8007B814. 0x6208 is the heavy path. */
 constexpr int kShotLight = 0x4208;
 constexpr int kShotHeavy = 0x6208;

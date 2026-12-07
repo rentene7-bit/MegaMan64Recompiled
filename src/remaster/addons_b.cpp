@@ -1842,6 +1842,107 @@ std::vector<ItemReport> reports() {
     };
 }
 
+const char* dev_addon_name(int number) {
+    for (const ItemReport& item : reports()) {
+        if (item.number == number) {
+            return item.name;
+        }
+    }
+    return "";
+}
+
+std::string dev_trigger(int number) {
+    const char* name = dev_addon_name(number);
+    if (name[0] == '\0') {
+        return "No such add-on.";
+    }
+    switch (number) {
+    case 24:
+        note_underwater(0x1D, 0, true);
+        enter_sunken();
+        equip_water_gear();
+        break;
+    case 25:
+        start_collapse(1000, 30.0);
+        break;
+    case 26:
+        adopt_saved_flag(static_cast<int>(Flag::MirrorCleared0), true);
+        break;
+    case 27:
+        adopt_saved_flag(static_cast<int>(Flag::EliteEnabled), true);
+        break;
+    case 28:
+        designate_mimic_chest(0x44B);
+        break;
+    case 29:
+        note_story_complete(true);
+        adopt_saved_flag(static_cast<int>(Flag::SparringUnlocked), true);
+        start_sparring(0);
+        break;
+    case 30:
+        adopt_saved_flag(static_cast<int>(Flag::CustodianSeen), true);
+        (void)buff_existing_boss(80, 10);
+        break;
+    case 31:
+        (void)titan_due(600.0);
+        break;
+    case 32:
+        adopt_saved_flag(static_cast<int>(Flag::RivalWon), true);
+        break;
+    case 33:
+        accept_contract(0);
+        break;
+    case 34:
+        find_servbot(0);
+        break;
+    case 35:
+        adopt_saved_flag(static_cast<int>(Flag::RebuildStage0), true);
+        break;
+    case 36:
+        complete_photo(0, 0x1A, true);
+        break;
+    case 37:
+        note_built_tools(true, true, true, true);
+        add_flutter_part(1);
+        break;
+    case 38:
+        note_zenny(65535);
+        (void)appraise(1);
+        break;
+    case 39:
+        (void)finish_delivery(10.0, 90.0, true);
+        break;
+    case 40:
+        sell_refractors(1, 0);
+        break;
+    case 41:
+        adopt_saved_flag(static_cast<int>(Flag::FishingCast), true);
+        break;
+    case 42:
+        record_range_score(1, 1);
+        break;
+    case 43:
+        read_journal(0);
+        break;
+    case 44:
+        find_music_disc(0);
+        break;
+    case 45:
+        unlock_paint_slot(0);
+        set_paint(0, Rgb{40, 80, 180});
+        break;
+    case 46:
+        note_story_complete(true);
+        (void)epilogue();
+        adopt_saved_flag(static_cast<int>(Flag::EpilogueSeen), true);
+        break;
+    default:
+        break;
+    }
+    addon_feedback(number, kSeAlert, name, true);
+    return name;
+}
+
 std::string checklist() {
     std::ostringstream out;
     for (const ItemReport& item : reports()) {

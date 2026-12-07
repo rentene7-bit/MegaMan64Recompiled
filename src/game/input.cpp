@@ -6,6 +6,7 @@
 #include "recomp_input.h"
 #include "remaster.hpp"
 #include "addons.hpp"
+#include "dev_room.hpp"
 #include "zelda_config.h"
 #include "recomp_ui.h"
 #include "SDL.h"
@@ -142,6 +143,10 @@ bool sdl_event_filter(void* userdata, SDL_Event* event) {
                 if (!recompui::is_context_capturing_input() && keyevent->keysym.scancode == SDL_Scancode::SDL_SCANCODE_F8) {
                     remaster::addon_request_confirm();
                 }
+                if (!recompui::is_context_capturing_input() &&
+                    remaster::dev_room::note_key(keyevent->keysym.scancode)) {
+                    break;
+                }
                 if (!recompui::is_context_capturing_input() && keyevent->keysym.scancode == SDL_Scancode::SDL_SCANCODE_LEFTBRACKET) {
                     remaster::request_weapon_cycle(-1);
                 }
@@ -219,6 +224,9 @@ bool sdl_event_filter(void* userdata, SDL_Event* event) {
                 set_scanned_input({(uint32_t)InputType::ControllerDigital, button_event->button});
             }
         } else {
+            if (remaster::dev_room::note_pad(event->cbutton.button, true)) {
+                break;
+            }
             if (event->cbutton.button == SDL_GameControllerButton::SDL_CONTROLLER_BUTTON_BACK) {
                 remaster::request_cutscene_skip();
             }
@@ -318,6 +326,7 @@ bool sdl_event_filter(void* userdata, SDL_Event* event) {
         recompui::drop_files(DropState.files_dropped);
         break;
     case SDL_EventType::SDL_CONTROLLERBUTTONUP:
+        remaster::dev_room::note_pad(event->cbutton.button, false);
         // Always queue button up events to avoid missing them during binding.
         recompui::queue_event(*event);
         break;
