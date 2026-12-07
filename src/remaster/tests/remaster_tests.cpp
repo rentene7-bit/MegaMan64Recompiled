@@ -1,6 +1,7 @@
 #include "remaster.hpp"
 #include "remaster_flags.h"
 #include "life_gauge.h"
+#include "play_gate.h"
 #include "xa.hpp"
 
 #include <cstdint>
@@ -364,6 +365,13 @@ void test_presentation() {
     expect(life_gauge_accept_draw(1, &gauge_frame), "the next rendered frame draws the life gauge once");
     expect(ui_cursor_bytes(1) == UI_ELEMENT_BYTES, "one gauge element does not leave stale slots");
     expect(ui_cursor_bytes(3) == 3 * UI_ELEMENT_BYTES, "three submits cover three elements");
+
+    expect(!cutscene_script_running(0), "no script is not a cutscene");
+    expect(!cutscene_script_running(MM64R_CUTSCENE_SCRIPT_END), "the finished script marker is not a cutscene");
+    expect(cutscene_script_running(0x80200000u), "a live script pointer is a cutscene");
+    expect(!moji_box_open(0x00508000u), "a closed message slot is not a text box");
+    expect(moji_box_open(MM64R_MOJI_TASK_ON), "the message task bit is an open text box");
+    expect(!remaster::cutscene_skip_enabled(), "intro skip stays off until the script advance exists");
 
     uint8_t matrix[64] = {};
     int16_t xx = 1;

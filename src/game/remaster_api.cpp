@@ -3,6 +3,7 @@
 #include "recomp_ui.h"
 #include "remaster.hpp"
 #include "life_gauge.h"
+#include "play_gate.h"
 #ifdef MM64R_RESEARCH
 #include "research.hpp"
 #endif
@@ -35,7 +36,7 @@ void remember_player(uint8_t* rdram, int32_t player) {
     bool text_open = false;
     for (int slot = 0; slot < 5; ++slot) {
         const int64_t work = static_cast<int64_t>(static_cast<int32_t>(0x801D8870u + static_cast<uint32_t>(slot) * 0xC4u));
-        if (MEM_W(0, work) != 0) {
+        if (moji_box_open(static_cast<unsigned>(MEM_W(0, work)))) {
             text_open = true;
             break;
         }
