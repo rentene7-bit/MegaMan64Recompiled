@@ -11,6 +11,8 @@
 #include <atomic>
 #include <cstring>
 
+void sync_weapon_page(uint8_t* rdram);
+
 namespace {
 
 std::atomic<int32_t> g_player_guest{0};
@@ -59,19 +61,7 @@ void remember_player(uint8_t* rdram, int32_t player) {
         }
     }
     remaster::note_equipped_weapon(MEM_BU(0x170, player));
-    /* Task 1 message 0x2F is the R-ARM weapons page. Its cursor is sel_71,
-     * not +0x170. The page opens that cursor on Normal Arm unless we move it.
-     * Two frames covers the message command clearing the cursor on open. */
-    static int menu_seeds = 0;
-    const int64_t menu = static_cast<int64_t>(static_cast<int32_t>(0x801D8870u + 0xC4u));
-    if (MEM_HU(0xC2, menu) != 0x2F) {
-        menu_seeds = 0;
-    } else if (menu_seeds < 2) {
-        const int cursor = remaster::weapon_menu_cursor(MEM_BU(0x170, player));
-        MEM_BU(0x71, menu) = static_cast<uint8_t>(cursor);
-        MEM_BU(0x79, menu) = static_cast<uint8_t>(cursor);
-        menu_seeds += 1;
-    }
+    sync_weapon_page(rdram);
 }
 
 } // namespace
@@ -198,8 +188,44 @@ extern "C" void remaster_scale_projection(uint8_t* rdram, recomp_context* ctx) {
      * scale_projection_matrix itself reads m00 with the halfword swap if it is used later. */
 }
 
+void sync_weapon_page(uint8_t* rdram) {
+    /* The weapons list is moji task 1 (0x801D8934). sel_71 is the highlighted
+     * row and the name logo (item + 9, so 0 is Normal Arm). The status popup
+     * is task 0 and the list command sets the cursor back to 0 when it
+     * starts, which is after the popup, so this runs every frame the page
+     * is up. The render hook calls it too: the pause menu does not tick
+     * the player. */
+    static bool user = false;
+    static int prev = -1;
+    bool page = false;
+    int list = 1;
+    for (int slot = 0; slot < 5; ++slot) {
+        const int64_t work = static_cast<int64_t>(static_cast<int32_t>(0x801D8870u + static_cast<uint32_t>(slot) * 0xC4u));
+        const int mes = MEM_HU(0xC2, work);
+        if (!remaster::weapon_page_message(mes)) {
+            continue;
+        }
+        page = true;
+        if (mes == 0x2F) {
+            list = slot;
+        }
+    }
+    const int64_t menu = static_cast<int64_t>(static_cast<int32_t>(0x801D8870u + static_cast<uint32_t>(list) * 0xC4u));
+    const int sel = MEM_BU(0x71, menu);
+    const int equipped = MEM_BU(0x170, static_cast<int64_t>(static_cast<int32_t>(0x802049B0u)));
+    const remaster::WeaponPageStep step = remaster::step_weapon_page(page, sel, equipped, user, prev);
+    user = step.user;
+    prev = step.prev;
+    if (!step.write) {
+        return;
+    }
+    MEM_BU(0x71, menu) = static_cast<uint8_t>(step.cursor);
+    MEM_BU(0x79, menu) = static_cast<uint8_t>(step.cursor);
+}
+
 extern "C" void remaster_set_cutscene_active(uint8_t* rdram, recomp_context* ctx) {
     remaster::set_cutscene_active(_arg<0, s32>(rdram, ctx) != 0);
+    sync_weapon_page(rdram);
 }
 
 extern "C" void remaster_consume_cutscene_skip(uint8_t* rdram, recomp_context* ctx) {

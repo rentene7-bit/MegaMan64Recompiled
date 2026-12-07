@@ -435,6 +435,36 @@ int weapon_menu_cursor(int equipped) {
     return equipped - 1;
 }
 
+bool weapon_page_message(int mes) {
+    return mes == 0x2F || (mes >= 0x5C && mes <= 0x61);
+}
+
+WeaponPageStep step_weapon_page(bool page, int sel, int equipped, bool user, int prev) {
+    WeaponPageStep out;
+    out.cursor = sel;
+    out.prev = sel;
+    out.user = user;
+    if (!page) {
+        out.user = false;
+        out.prev = -1;
+        return out;
+    }
+    if (user) {
+        return out;
+    }
+    const int want = weapon_menu_cursor(equipped);
+    if (prev == want && sel != want && sel != 0) {
+        out.user = true;
+        return out;
+    }
+    if (want != 0 && sel == 0) {
+        out.write = true;
+        out.cursor = want;
+        out.prev = want;
+    }
+    return out;
+}
+
 void request_weapon_cycle(int delta) {
     if (delta == 0) {
         return;
