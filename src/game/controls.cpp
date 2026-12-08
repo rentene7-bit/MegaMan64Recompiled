@@ -151,6 +151,14 @@ bool recomp::get_n64_input(int controller_num, uint16_t* buttons_out, float* x_o
         }
     }
 
+    static bool menu_was_open = false;
+    static uint16_t menu_suppress = 0;
+    const remaster::MenuCloseStep closed = remaster::release_menu_close(
+        recomp::game_input_disabled(), cur_buttons, menu_was_open, menu_suppress);
+    menu_was_open = closed.was_open;
+    menu_suppress = closed.suppress;
+    cur_buttons = closed.buttons;
+
 #ifdef MM64R_RESEARCH
     if (mm64r::script_active()) {
         mm64r::apply_input(&cur_buttons, &cur_x, &cur_y);

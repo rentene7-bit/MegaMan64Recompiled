@@ -22,6 +22,33 @@ inline GameEsc game_esc(bool prompt_open) {
     return prompt_open ? GameEsc::DismissPrompt : GameEsc::OpenSettings;
 }
 
+/* Enter is Start, and controller A is both confirm and Jump. Esc and Back
+ * close menus too. After a recomp menu closes, those buttons stay out of the
+ * game until they are released, so the press that closed Settings does not
+ * open the pause menu. */
+constexpr uint16_t kMenuCloseButtons = 0x8000u | 0x1000u;
+struct MenuCloseStep {
+    bool was_open = false;
+    uint16_t suppress = 0;
+    uint16_t buttons = 0;
+};
+inline MenuCloseStep release_menu_close(bool menu_open, uint16_t held, bool was_open, uint16_t suppress) {
+    MenuCloseStep out;
+    if (menu_open) {
+        out.was_open = true;
+        out.buttons = 0;
+        return out;
+    }
+    if (was_open) {
+        suppress = static_cast<uint16_t>(held & kMenuCloseButtons);
+    }
+    suppress = static_cast<uint16_t>(suppress & held);
+    out.was_open = false;
+    out.suppress = suppress;
+    out.buttons = static_cast<uint16_t>(held & static_cast<uint16_t>(~suppress));
+    return out;
+}
+
 enum class DrawDistance {
     Off,
     Low,
