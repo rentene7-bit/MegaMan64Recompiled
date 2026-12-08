@@ -1,6 +1,10 @@
+#include "addons.hpp"
 #include "disc_internal.hpp"
 #include "remaster.hpp"
 #include "remaster_flags.h"
+#ifdef MM64R_RESEARCH
+#include "research.hpp"
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -16,6 +20,9 @@ namespace remaster {
 namespace {
 
 std::filesystem::path g_app_folder;
+std::string g_save_identity;
+std::chrono::steady_clock::time_point g_save_identity_at{};
+bool g_save_identity_ready = false;
 std::atomic<int> g_draw_distance{static_cast<int>(DrawDistance::Off)};
 std::atomic<int> g_texture_budget{static_cast<int>(TextureBudget::Mb512)};
 std::atomic<bool> g_ps1_music{false};
@@ -89,6 +96,44 @@ void set_app_folder(const std::filesystem::path& folder) {
 
 std::filesystem::path app_folder() {
     return g_app_folder;
+}
+
+std::string save_file_identity() {
+    const auto now = std::chrono::steady_clock::now();
+    if (g_save_identity_ready && now - g_save_identity_at < std::chrono::seconds(3)) {
+        return g_save_identity;
+    }
+    namespace fs = std::filesystem;
+    const fs::path dir = app_folder() / "saves";
+    std::error_code ec;
+    if (!fs::is_directory(dir, ec)) {
+        return {};
+    }
+    std::vector<std::string> names;
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        if (!fs::is_regular_file(it->path(), ec)) {
+            continue;
+        }
+        std::string ext = it->path().extension().string();
+        for (char& ch : ext) {
+            ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        }
+        if (ext == ".bin") {
+            names.push_back(it->path().filename().string());
+        }
+    }
+    std::string key;
+    if (!names.empty()) {
+        std::sort(names.begin(), names.end());
+        for (const std::string& name : names) {
+            key.append(name);
+            key.push_back('|');
+        }
+    }
+    g_save_identity = key;
+    g_save_identity_at = now;
+    g_save_identity_ready = true;
+    return g_save_identity;
 }
 
 void set_disc_path(const std::filesystem::path& path) {
@@ -407,7 +452,8 @@ int bilerp_mode() {
 
 void adjust_fog(int16_t& start, int16_t& end) {
     const DrawDistance level = draw_distance();
-    if (level == DrawDistance::Off) {
+    const int lamp = lantern_fog_bonus();
+    if (level == DrawDistance::Off && lamp <= 0) {
         return;
     }
     int fog_start = start;
@@ -433,15 +479,18 @@ void adjust_fog(int16_t& start, int16_t& end) {
         }
     }
     /* Low is a small, fill-rate-friendly push. Medium goes further and is still capped. */
-    const int scale_q8 = level == DrawDistance::Low ? 294 : 346;
-    int extra = ((fog_end - fog_start) * (scale_q8 - 256)) / 256;
-    if (extra < 0) {
-        extra = 0;
+    int extra = 0;
+    if (level != DrawDistance::Off) {
+        const int scale_q8 = level == DrawDistance::Low ? 294 : 346;
+        extra = ((fog_end - fog_start) * (scale_q8 - 256)) / 256;
+        if (extra < 0) {
+            extra = 0;
+        }
+        if (extra > 400) {
+            extra = 400;
+        }
     }
-    if (extra > 400) {
-        extra = 400;
-    }
-    fog_end += extra;
+    fog_end += extra + lamp;
     if (fog_end > 1000) {
         fog_end = 1000;
     }
@@ -544,7 +593,16 @@ WindowFit fit_window_to_display(int desired_w, int desired_h, int display_w, int
     return fit;
 }
 
+void request_field_save() {
+    g_last_autosave = {};
+}
+
 void tick_autosave() {
+#ifdef MM64R_RESEARCH
+    if (mm64r::warp_blocks_save()) {
+        return;
+    }
+#endif
     if (g_app_folder.empty()) {
         return;
     }
@@ -553,6 +611,7 @@ void tick_autosave() {
         return;
     }
     g_last_autosave = now;
+    g_save_identity_ready = false;
     std::error_code ec;
     std::vector<std::filesystem::path> saves;
     auto consider = [&](const std::filesystem::path& path) {
