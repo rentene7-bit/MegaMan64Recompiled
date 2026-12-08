@@ -1,4 +1,5 @@
 #include "remaster_addons.hpp"
+#include "addon_feedback.hpp"
 
 #include <cstdlib>
 #include <iostream>
@@ -254,8 +255,8 @@ int main() {
     reset();
     note_zenny(2500);
     on_world(0x12, 1, 0);
-    expect(rebuild_stage() == 0, "walking into the old city does not spend zenny");
-    expect(request_rebuild(), "an explicit rebuild spends one stage");
+    expect(rebuild_stage() == 1, "walking into the old city spends the rubble stage");
+    expect(!request_rebuild(), "the next stage waits for more zenny");
     expect(zenny() == 500, "the rubble stage costs 2000");
     expect(scene_tint().active && scene_tint().r == 150, "the rebuild warms the scene");
     expect(kSceneTintGuest == 0x80204888u && kSkyClearGuest == 0x80204894u, "the rebuild tint is fog, not the sky clear");
@@ -396,6 +397,40 @@ int main() {
     expect(!cast.finished, "holding the line keeps the cast");
     cast = update_cast(true, 0, 0, kActionButton, 0.0);
     expect(cast.finished && std::string(cast.caught.name).find("snapped") == std::string::npos, "releasing the line lands a fish");
+    expect(remaster::addon_feedback_line().find("Caught") != std::string::npos, "a landed fish is named on the addon hud");
+    int cast_se = -1;
+    int fish_se = -1;
+    expect(remaster::addon_feedback_take_se(cast_se) && cast_se == remaster::kSeFish, "the cast queues MusStartEffect index 11");
+    expect(remaster::addon_feedback_take_se(fish_se) && fish_se == remaster::kSeZenny, "the catch queues MusStartEffect index 7");
+
+    reset();
+    note_underwater(0x1D, 0, false);
+    expect(underwater(), "area 0x1D room 0 is sunken");
+    expect(remaster::addon_feedback_line().find("Sunken") != std::string::npos, "entering the sunken rooms is on the hud");
+    int water_se = -1;
+    expect(remaster::addon_feedback_take_se(water_se) && water_se == remaster::kSeWater, "sunken entry queues MusStartEffect index 9");
+    note_underwater(0x1D, 1, false);
+    expect(!remaster::addon_feedback_take_se(water_se), "staying underwater does not queue another effect");
+
+    reset();
+    expect(start_collapse(10, 1.0), "a collapse can still start");
+    int quiet = -1;
+    expect(!remaster::addon_feedback_take_se(quiet), "collapse has no world trigger, so it does not pretend to play");
+
+    reset();
+    expect(!guild_board(0x00, 3), "the start-wall door is the ruin, not the guild board");
+    expect(guild_board(0x00, 0), "the tower entrance is the guild board");
+    on_field_action(0x00, 3, kActionButton);
+    expect(active_contract() < 0, "C-down in the ruin does not take a contract");
+    expect(remaster::addon_feedback_line().find("burrowers") == std::string::npos, "the ruin does not show the guild cue");
+    on_field_action(0x00, 0, kActionButton);
+    expect(active_contract() == 0, "C-down at the tower takes the first contract");
+    note_external_edit();
+    expect(disk_save_held(), "a dev edit does not write the add-on file");
+    const int zenny_before_edit = zenny();
+    on_field_action(0x00, 0, kActionButton);
+    expect(zenny() == zenny_before_edit, "a dev edit does not pay the photo job");
+    expect(save_to_folder(""), "a held save does not open the add-on file");
 
     if (g_failed != 0) {
         std::cerr << g_failed << " failed\n";

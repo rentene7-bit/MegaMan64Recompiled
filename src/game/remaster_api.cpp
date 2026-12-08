@@ -6,6 +6,7 @@
 #include "life_gauge.h"
 #include "remaster_addons.hpp"
 #include "addons.hpp"
+#include "addon_feedback.hpp"
 #include "addon_tools.hpp"
 #include "zelda_config.h"
 #ifdef MM64R_RESEARCH
@@ -18,6 +19,8 @@
 #include <string>
 
 void sync_weapon_page(uint8_t* rdram);
+void burst_known_effect(uint8_t* rdram, int x, int z);
+void age_effect_burst(uint8_t* rdram);
 
 namespace {
 
@@ -346,9 +349,14 @@ void apply_enemy_drop(uint8_t* rdram, int32_t actor, int drop) {
         MEM_H(0x48, actor) = 0;
         if (hit.coolant) {
             remaster::addon_start_freeze();
+            remaster::addon_feedback(static_cast<int>(remaster::AddonId::Coolant), remaster::kSeStop, "Coolant froze the target.");
         }
     }
+    if (hit.mastery > 0 && out.amount > drop) {
+        remaster::addon_feedback(static_cast<int>(remaster::AddonId::Mastery), remaster::kSeShot, "Weapon mastery hit.");
+    }
     if (out.knockback != 0) {
+        remaster::addon_feedback(static_cast<int>(remaster::AddonId::Resonance), remaster::kSeStop, "Resonance knockback.");
         int vel = MEM_H(0x48, actor) + out.knockback;
         if (vel > 32767) {
             vel = 32767;
@@ -379,6 +387,10 @@ void nudge_pickups(uint8_t* rdram, int32_t player) {
         const remaster::DropNudgeOut moved = remaster::nudge_drop(nudge);
         MEM_H(0x38, drop) = static_cast<int16_t>(moved.x);
         MEM_H(0x3C, drop) = static_cast<int16_t>(moved.z);
+        if (moved.x != nudge.drop_x || moved.z != nudge.drop_z) {
+            remaster::addon_feedback(static_cast<int>(remaster::AddonId::Magnet), remaster::kSeZenny, "Zenny magnet is pulling a drop.");
+            burst_known_effect(rdram, player_x, player_z);
+        }
     }
 }
 
@@ -517,14 +529,30 @@ extern "C" void remaster_enemy_pool(uint8_t* rdram, recomp_context* ctx) {
             continue;
         }
         if (hp_now <= 0) {
+            if (prev_enemy_hp[slot] > 0) {
+                std::lock_guard<std::recursive_mutex> lock(remaster::addons::state_mutex());
+                remaster::addons::note_fighter_defeated(prev_enemy_hp[slot]);
+            }
             prev_enemy_hp[slot] = hp_now;
             prev_enemy_header[slot] = header_word;
             seen_enemy_hp[slot] = true;
             continue;
         }
         if (hp_now < prev_enemy_hp[slot]) {
-            apply_enemy_drop(rdram, static_cast<int32_t>(actor), prev_enemy_hp[slot] - hp_now);
+            const int dropped = prev_enemy_hp[slot] - hp_now;
+            apply_enemy_drop(rdram, static_cast<int32_t>(actor), dropped);
             hp_now = MEM_H(0x6E, actor);
+            {
+                std::lock_guard<std::recursive_mutex> lock(remaster::addons::state_mutex());
+                const remaster::addons::EliteApply elite = remaster::addons::apply_elite_hit(area, prev_enemy_hp[slot], dropped);
+                if (elite.used && elite.blocked) {
+                    MEM_H(0x6E, actor) = static_cast<int16_t>(prev_enemy_hp[slot]);
+                    hp_now = prev_enemy_hp[slot];
+                }
+                const int32_t player = static_cast<int32_t>(remaster::kPlayerGuest);
+                remaster::addons::note_range_score_hit(MEM_BU(0x170, player), dropped);
+            }
+            burst_known_effect(rdram, MEM_H(0x14, actor), MEM_H(0x18, actor));
         }
         prev_enemy_hp[slot] = hp_now;
         prev_enemy_header[slot] = header_word;
@@ -565,9 +593,15 @@ extern "C" void remaster_shot_spawn(uint8_t* rdram, recomp_context* ctx) {
         if (static_cast<uint32_t>(shot) >= 0x80000000u && static_cast<uint32_t>(shot) < 0x80800000u) {
             MEM_B(0x3, shot) = static_cast<int8_t>(0x80);
         }
+        remaster::addon_feedback(static_cast<int>(remaster::AddonId::Overclock), remaster::kSeStop, "Buster overheated.");
     }
     if (out.heavy) {
         remaster::addon_set_heavy(true);
+        remaster::addon_feedback(static_cast<int>(remaster::AddonId::Charge), remaster::kSeShot, "Charge shot.");
+        const int32_t heavy_shot = static_cast<int32_t>(ctx->r17);
+        if (static_cast<uint32_t>(heavy_shot) >= 0x80000000u && static_cast<uint32_t>(heavy_shot) < 0x80800000u) {
+            burst_known_effect(rdram, MEM_H(0x14, heavy_shot), MEM_H(0x18, heavy_shot));
+        }
     }
     if (out.zero_rapid) {
         const int64_t rapid = static_cast<int64_t>(static_cast<int32_t>(remaster::kPartByteGuest + 1u));
@@ -615,6 +649,8 @@ extern "C" void remaster_shot_hit(uint8_t* rdram, recomp_context* ctx) {
         MEM_B(0x9, shot) = static_cast<int8_t>(planted.lives);
         MEM_H(0x44, shot) = 0;
         MEM_H(0x48, shot) = 0;
+        remaster::addon_feedback(static_cast<int>(remaster::AddonId::Sentry), remaster::kSeShot, "Sentry pod is holding.");
+        burst_known_effect(rdram, MEM_H(0x14, shot), MEM_H(0x18, shot));
         return;
     }
     remaster::ShotHit in;
@@ -630,6 +666,16 @@ extern "C" void remaster_shot_hit(uint8_t* rdram, recomp_context* ctx) {
     if (!out.keep) {
         return;
     }
+    if (in.pierce && (in.tag & 1) == 0) {
+        remaster::addon_feedback(static_cast<int>(remaster::AddonId::Pierce), remaster::kSeShot, "Piercing shot.");
+    } else if (in.disc && ((in.tag >> 3) & 7) < 3) {
+        remaster::addon_feedback(static_cast<int>(remaster::AddonId::Disc), remaster::kSeShot, "Ricochet disc.");
+    } else if (in.bounce && (in.tag & 2) == 0) {
+        remaster::addon_feedback(static_cast<int>(remaster::AddonId::Bounce), remaster::kSeShot, "Bounce lens.");
+    } else if (in.arc && (in.tag & 4) == 0) {
+        remaster::addon_feedback(static_cast<int>(remaster::AddonId::Arc), remaster::kSeShot, "Arc chain.");
+    }
+    burst_known_effect(rdram, MEM_H(0x14, shot), MEM_H(0x18, shot));
     ctx->r2 = 0;
     MEM_B(0x3, shot) = 0;
     MEM_B(0xB, shot) = static_cast<int8_t>(out.tag);
@@ -886,8 +932,135 @@ int enemy_slot_of(int32_t actor) {
     return static_cast<int>(off / stride);
 }
 
+/* MusStartEffect is func_8008AA50_65E50 (VRAM 0x8008AA50, size 0x80 in
+ * MegaMan64RecompSyms). MusFxBankGetCurrent is func_8008B300_66700.
+ * MusFxBankNumberOfEffects is func_8008B2E0_666E0. The effect index is a0. */
+extern "C" void func_8008AA50_65E50(uint8_t* rdram, recomp_context* ctx);
+extern "C" void func_8008B300_66700(uint8_t* rdram, recomp_context* ctx);
+extern "C" void func_8008B2E0_666E0(uint8_t* rdram, recomp_context* ctx);
+/* MusStartSong, func_8008A7D0_65BD0, size 0x30. a0 is the song address. */
+extern "C" void func_8008A7D0_65BD0(uint8_t* rdram, recomp_context* ctx);
+
+int32_t g_game_song = 0;
+bool g_in_song = false;
+int g_burst_slot = -1;
+int g_burst_ttl = 0;
+
+void age_effect_burst(uint8_t* rdram) {
+    if (g_burst_ttl <= 0 || g_burst_slot < 0) return;
+    g_burst_ttl -= 1;
+    if (g_burst_ttl > 0) return;
+    const int64_t actor = guest_at(remaster::kPickupPool + static_cast<uint32_t>(g_burst_slot * remaster::kPickupStride));
+    for (int i = 0; i < remaster::kPickupStride / 4; i++) MEM_W(i * 4, actor) = 0;
+    g_burst_slot = -1;
+}
+
+/* Copy a drop (type 0x87) or a live effect the room is already updating.
+ * func_8004C270 calls D_801AF428[unk3] only when unk3 < 0x80, so a copied
+ * drop does not enter that table. Internal pointers are retargeted the same
+ * way the fighter copy rewrites words inside its slot. */
+void burst_known_effect(uint8_t* rdram, int x, int z) {
+    if (g_burst_ttl > 0) return;
+    const int stride = remaster::kPickupStride;
+    const int slots = remaster::kPickupSlots;
+    int drop = -1;
+    int effect = -1;
+    for (int i = 0; i < slots; i++) {
+        const int64_t actor = guest_at(remaster::kPickupPool + static_cast<uint32_t>(i * stride));
+        const int func = MEM_B(0, actor);
+        const int flag = MEM_BU(6, actor);
+        const int kind = MEM_BU(2, actor);
+        if (func == 0) continue;
+        if (kind == remaster::kPickupDropType) {
+            drop = i;
+            break;
+        }
+        if (effect < 0 && (func & flag & 1) != 0 && kind > 0 && kind < 0x80) effect = i;
+    }
+    const int src = drop >= 0 ? drop : effect;
+    if (src < 0) return;
+    int dst = -1;
+    for (int i = 0; i < slots; i++) {
+        if (i == src) continue;
+        const int64_t actor = guest_at(remaster::kPickupPool + static_cast<uint32_t>(i * stride));
+        if (MEM_B(0, actor) == 0 && MEM_BU(6, actor) == 0) {
+            dst = i;
+            break;
+        }
+    }
+    if (dst < 0) return;
+    const uint32_t src_base = remaster::kPickupPool + static_cast<uint32_t>(src * stride);
+    const uint32_t dst_base = remaster::kPickupPool + static_cast<uint32_t>(dst * stride);
+    const int64_t from = guest_at(src_base);
+    const int64_t actor = guest_at(dst_base);
+    for (int i = 0; i < stride / 4; i++) {
+        uint32_t word = static_cast<uint32_t>(MEM_W(i * 4, from));
+        if (word >= src_base && word < src_base + static_cast<uint32_t>(stride)) {
+            word = dst_base + (word - src_base);
+        }
+        MEM_W(i * 4, actor) = static_cast<int32_t>(word);
+    }
+    auto clamp16 = [](int value) {
+        if (value > 32767) return 32767;
+        if (value < -32768) return -32768;
+        return value;
+    };
+    MEM_H(0x38, actor) = static_cast<int16_t>(clamp16(x));
+    MEM_H(0x3C, actor) = static_cast<int16_t>(clamp16(z));
+    g_burst_slot = dst;
+    g_burst_ttl = 45;
+}
+
+void play_addon_se(uint8_t* rdram, recomp_context* ctx, int se) {
+    if (ctx == nullptr || se < 0) {
+        return;
+    }
+    recomp_context saved = *ctx;
+    func_8008B300_66700(rdram, ctx);
+    const int32_t bank = static_cast<int32_t>(ctx->r2);
+    *ctx = saved;
+    if (static_cast<uint32_t>(bank) < 0x80000000u || static_cast<uint32_t>(bank) >= 0x80800000u) {
+        return;
+    }
+    saved = *ctx;
+    ctx->r4 = static_cast<gpr>(static_cast<int64_t>(bank));
+    func_8008B2E0_666E0(rdram, ctx);
+    const int count = static_cast<int32_t>(ctx->r2);
+    *ctx = saved;
+    if (count <= 0 || se >= count) {
+        return;
+    }
+    saved = *ctx;
+    ctx->r4 = static_cast<gpr>(static_cast<int64_t>(se));
+    func_8008AA50_65E50(rdram, ctx);
+    *ctx = saved;
+}
+
+void replay_game_song(uint8_t* rdram, recomp_context* ctx) {
+    if (ctx == nullptr || g_in_song) return;
+    if (static_cast<uint32_t>(g_game_song) < 0x80000000u || static_cast<uint32_t>(g_game_song) >= 0x80800000u) return;
+    g_in_song = true;
+    recomp_context saved = *ctx;
+    ctx->r4 = static_cast<gpr>(static_cast<int64_t>(g_game_song));
+    func_8008A7D0_65BD0(rdram, ctx);
+    *ctx = saved;
+    g_in_song = false;
+}
+
+extern "C" void remaster_note_song(uint8_t* rdram, recomp_context* ctx) {
+    (void)rdram;
+    if (g_in_song || ctx == nullptr) return;
+    const int32_t song = static_cast<int32_t>(ctx->r4);
+    if (static_cast<uint32_t>(song) >= 0x80000000u && static_cast<uint32_t>(song) < 0x80800000u) {
+        g_game_song = song;
+    }
+}
+
 extern "C" void remaster_addons_on_player(uint8_t* rdram, recomp_context* ctx) {
-    (void)ctx;
+    int pending_se = -1;
+    bool replay = false;
+    age_effect_burst(rdram);
+    {
     std::lock_guard<std::recursive_mutex> lock(remaster::addons::state_mutex());
     remaster::addons::bind_save_key(remaster::save_file_identity());
     static uint64_t raised_sig = 0;
@@ -932,12 +1105,16 @@ extern "C" void remaster_addons_on_player(uint8_t* rdram, recomp_context* ctx) {
     const auto held = static_cast<uint16_t>(MEM_H(0, guest_at(remaster::addons::kPlayerHeldGuest)));
     const auto released = static_cast<uint16_t>(MEM_H(0, guest_at(remaster::addons::kPlayerReleasedGuest)));
     remaster::addons::update_cast(remaster::addons::player_at_shore(area, entrance, px, py, pz), pressed, held, released, 1.0 / 60.0);
+    remaster::addons::on_field_action(area, entrance, pressed);
 
     remaster::addons::EnemyMove moves[remaster::addons::kEnemySlots];
     const uint32_t fought = fighters_now(rdram);
     const int move_count = remaster::addons::take_mirror_plan(fought, moves, remaster::addons::kEnemySlots);
     for (int i = 0; i < move_count; i++) {
         place_enemy(rdram, moves[i].slot, moves[i].x, moves[i].y, moves[i].z);
+    }
+    if (move_count > 0) {
+        remaster::addon_feedback(26, remaster::kSeMove, "Mirror ruins shifted a fighter.");
     }
     if (g_mimic_tag.slot >= 0) {
         const int slot = g_mimic_tag.slot;
@@ -1022,6 +1199,13 @@ extern "C" void remaster_addons_on_player(uint8_t* rdram, recomp_context* ctx) {
         MEM_BU(0, guest_at(remaster::addons::kSceneTintGuest + 1)) = static_cast<uint8_t>(tint_hold.shown_g);
         MEM_BU(0, guest_at(remaster::addons::kSceneTintGuest + 2)) = static_cast<uint8_t>(tint_hold.shown_b);
     }
+    replay = remaster::addons::take_disc_replay();
+    remaster::addon_feedback_take_se(pending_se);
+    }
+    if (replay) replay_game_song(rdram, ctx);
+    if (pending_se >= 0) {
+        play_addon_se(rdram, ctx, pending_se);
+    }
 }
 
 extern "C" void remaster_note_boss_bar(uint8_t* rdram, recomp_context* ctx) {
@@ -1047,6 +1231,7 @@ extern "C" void remaster_note_boss_bar(uint8_t* rdram, recomp_context* ctx) {
                 MEM_H(0x6E, actor) = static_cast<int16_t>(hp);
             }
             remaster::addons::note_custodian_buff(actor, slot, header);
+            remaster::addon_feedback(30, remaster::kSeAlert, "The Custodian reinforced the boss.");
         }
     }
     int id = static_cast<int>((static_cast<uint32_t>(actor) >> 4) & 0x7fffu);
@@ -1158,6 +1343,9 @@ extern "C" void remaster_adjust_fog(uint8_t* rdram, recomp_context* ctx) {
     int16_t fog_start = read_swapped_s16(start);
     int16_t fog_end = read_swapped_s16(end);
     remaster::adjust_fog(fog_start, fog_end);
+    remaster::addon_feedback_edge(
+        static_cast<int>(remaster::AddonId::Lantern), remaster::kSeAlert,
+        "Digger's Lantern pushes the fog.", remaster::lantern_fog_bonus() > 0);
     if (fog_end <= fog_start) {
         fog_end = static_cast<int16_t>(fog_start == 32767 ? fog_start : fog_start + 1);
     }

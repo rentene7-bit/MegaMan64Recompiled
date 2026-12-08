@@ -411,6 +411,25 @@ struct CastUpdate {
 };
 CastUpdate update_cast(bool on_shore, uint16_t pressed, uint16_t held, uint16_t released, double dt);
 
+/* Field calls from the player hook (func_80069A64) and the enemy update
+ * (func_8004BFB0). C-down is the action bit already used for fishing. */
+/* Area 0 is the opening ruin and the guild tower. The board is entrance 0. */
+bool guild_board(int area, int room);
+/* A dev-room write. Skips the next payout pass and stops the add-on file write. */
+void note_external_edit();
+bool disk_save_held();
+
+void on_field_action(int area, int room, uint16_t pressed);
+struct EliteApply {
+    bool used = false;
+    bool blocked = false;
+    int hp = 0;
+};
+EliteApply apply_elite_hit(int area, int before, int damage);
+void note_fighter_defeated(int damage);
+void note_range_score_hit(int weapon, int damage);
+bool take_disc_replay();
+
 std::vector<int> flag_writes();
 std::string serialize();
 bool deserialize(const std::string& text);
