@@ -1,8 +1,9 @@
 #include "addons.hpp"
 #include "addon_feedback.hpp"
 #include "addon_tools.hpp"
-#include "play_gate.h"
+#include "tally.hpp"
 #include "remaster_addons.hpp"
+#include "play_gate.h"
 
 #include <iostream>
 #include <string>
@@ -12,8 +13,8 @@ namespace {
 int g_failed = 0;
 
 void expect(bool ok, const char* name) {
+    test_tally(ok, name);
     if (!ok) {
-        std::cerr << "FAIL " << name << "\n";
         g_failed += 1;
     }
 }
@@ -503,15 +504,6 @@ int run_addon_tests() {
     expect(restored.note.find("Waiting") != std::string::npos, "the marked save still has its ping");
 
     addon_reset();
-    const std::string before_dev = addon_save_blob();
-    addon_hold_config_save();
-    world = rich();
-    addon_command(AddonVerb::FindJunk, AddonId::Dash, world);
-    addon_command(AddonVerb::Build, AddonId::Dash, world);
-    addon_mark_config_dirty();
-    expect(addon_config_save_held() && !addon_take_config_dirty(), "a dev edit does not queue general.json");
-    expect(addon_save_blob() == before_dev, "settings save keeps the pre-dev add-on blob");
-    expect(addon_built(AddonId::Dash), "the dev build still applies in memory");
     world = rich();
     world.area = 0x13;
     addon_command(AddonVerb::FindJunk, AddonId::Sonar, world);
@@ -579,6 +571,17 @@ int run_addon_tests() {
 
     remaster::addons::on_field_action(0x12, 1, remaster::addons::kActionButton);
     expect(remaster::addon_feedback_line().find("arm mesh") != std::string::npos, "paint says the arm mesh is unchanged");
+
+    addon_reset();
+    const std::string before_dev = addon_save_blob();
+    addon_hold_config_save();
+    world = rich();
+    addon_command(AddonVerb::FindJunk, AddonId::Dash, world);
+    addon_command(AddonVerb::Build, AddonId::Dash, world);
+    addon_mark_config_dirty();
+    expect(addon_config_save_held() && !addon_take_config_dirty(), "a dev edit does not queue general.json");
+    expect(addon_save_blob() == before_dev, "settings save keeps the pre-dev add-on blob");
+    expect(addon_built(AddonId::Dash), "the dev build still applies in memory");
 
     return g_failed;
 }

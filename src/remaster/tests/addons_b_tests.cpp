@@ -1,4 +1,5 @@
 #include "remaster_addons.hpp"
+#include "tally.hpp"
 #include "addon_feedback.hpp"
 
 #include <cstdlib>
@@ -10,8 +11,8 @@ namespace {
 int g_failed = 0;
 
 void expect(bool condition, const std::string& message) {
+    test_tally(condition, message);
     if (!condition) {
-        std::cerr << "FAIL " << message << "\n";
         g_failed++;
     }
 }
@@ -26,7 +27,7 @@ bool play_track(int, int track) {
 
 } // namespace
 
-int main() {
+int run_addon_b_tests() {
     using namespace remaster::addons;
     reset();
     expect(!sparring_available(), "sparring waits for the story");
@@ -434,8 +435,8 @@ int main() {
 
     if (g_failed != 0) {
         std::cerr << g_failed << " failed\n";
-        return EXIT_FAILURE;
+        return g_failed;
     }
     std::cout << "addons ok\n";
-    return EXIT_SUCCESS;
+    return 0;
 }

@@ -1,6 +1,7 @@
 #include "addons.hpp"
 #include "addon_feedback.hpp"
 #include "addon_tools.hpp"
+#include "remaster.hpp"
 
 #include <algorithm>
 #include <array>
@@ -1192,7 +1193,7 @@ void addon_queue_vault_door(const VaultDoor& door) {
     const Lock lock;
     g.vault_door = door;
     g.vault_door_on = true;
-    g.vault_door_since = std::chrono::steady_clock::now();
+    g.vault_door_since = clock_now();
 }
 
 bool addon_peek_vault_door(VaultDoor& door) {
@@ -1211,7 +1212,7 @@ void addon_clear_vault_door() {
 
 bool addon_vault_door_expired() {
     const Lock lock;
-    return g.vault_door_on && std::chrono::steady_clock::now() - g.vault_door_since > std::chrono::milliseconds(500);
+    return g.vault_door_on && clock_now() - g.vault_door_since > std::chrono::milliseconds(500);
 }
 
 bool near_flutter_vault_door(int x, int y, int z) {
@@ -1416,9 +1417,8 @@ MoveStep addon_take_motion(int vel_x, int vel_z, bool in_shaft, int pos_x, int p
     in.vel_z = vel_z;
     in.dash_left = 0;
     in.kicked = g.kicked;
-    /* Building the soles must not rewrite walk speed. The flip waits until
-     * the kick is armed and the body is actually stuck in a shaft. This hook
-     * must not clear a dash or grapple that func_8006FC34 has not consumed yet. */
+    /* Building the soles must not rewrite walk speed, and this hook must not
+     * clear a dash or grapple that func_8006FC34 has not consumed yet. */
     const bool armed = g.kick_request;
     const bool shaft = in_shaft && g.built[index_of(AddonId::WallKick)];
     MoveStep out = step_motion(in, false, armed && shaft, shaft);
@@ -1584,7 +1584,7 @@ void addon_note_vault_sent() {
     const Lock lock;
     if (g.vault_pay_on) {
         g.vault_pay_sent = true;
-        g.vault_pay_sent_at = std::chrono::steady_clock::now();
+        g.vault_pay_sent_at = clock_now();
     }
 }
 
@@ -1601,7 +1601,7 @@ AddonEdit addon_settle_vault(int area, int room) {
     if (!g.vault_pay_on || !g.vault_pay_sent) {
         return edit;
     }
-    if (std::chrono::steady_clock::now() - g.vault_pay_sent_at > std::chrono::seconds(3)) {
+    if (clock_now() - g.vault_pay_sent_at > std::chrono::seconds(3)) {
         clear_vault_pay();
         edit.note = "The vault warp expired.";
         return edit;

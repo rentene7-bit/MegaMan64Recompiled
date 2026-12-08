@@ -1,4 +1,5 @@
 #include "remaster.hpp"
+#include "tally.hpp"
 #include "upscale.hpp"
 
 #include <cmath>
@@ -11,8 +12,8 @@ namespace {
 int g_failed = 0;
 
 void expect(bool condition, const std::string& message) {
+    test_tally(condition, message);
     if (!condition) {
-        std::cerr << "FAIL " << message << "\n";
         g_failed++;
     }
 }

@@ -1,5 +1,6 @@
 #include "remaster.hpp"
 #include "remaster_flags.h"
+#include "tally.hpp"
 #include "life_gauge.h"
 #include "play_gate.h"
 #include "xa.hpp"
@@ -21,8 +22,8 @@ namespace {
 int g_failed = 0;
 
 void expect(bool condition, const std::string& message) {
+    test_tally(condition, message);
     if (!condition) {
-        std::cerr << "FAIL " << message << "\n";
         g_failed++;
     }
 }
@@ -701,6 +702,8 @@ void test_autosave(const std::filesystem::path& dir) {
 
 int run_idea_tests();
 int run_addon_tests();
+int run_addon_b_tests();
+int run_guest_tests();
 
 int main() {
     const auto dir = std::filesystem::temp_directory_path() / "mm64-remaster-tests";
@@ -715,11 +718,14 @@ int main() {
     test_autosave(dir / "app");
     g_failed += run_idea_tests();
     g_failed += run_addon_tests();
+    g_failed += run_addon_b_tests();
+    g_failed += run_guest_tests();
     std::filesystem::remove_all(dir);
     if (g_failed != 0) {
         std::cerr << g_failed << " failure(s)\n";
+        std::cerr << test_checks() << " checks\n";
         return 1;
     }
-    std::cout << "remaster tests passed\n";
+    std::cout << "remaster tests passed (" << test_checks() << " checks)\n";
     return 0;
 }
