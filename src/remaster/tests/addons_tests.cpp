@@ -572,9 +572,16 @@ int run_addon_tests() {
     remaster::addons::on_field_action(0x12, 1, remaster::addons::kActionButton);
     expect(remaster::addon_feedback_line().find("arm mesh") != std::string::npos, "paint says the arm mesh is unchanged");
 
+    addon_reset();
+    const std::string before_dev = addon_save_blob();
     addon_hold_config_save();
+    world = rich();
+    addon_command(AddonVerb::FindJunk, AddonId::Dash, world);
+    addon_command(AddonVerb::Build, AddonId::Dash, world);
     addon_mark_config_dirty();
     expect(addon_config_save_held() && !addon_take_config_dirty(), "a dev edit does not queue general.json");
+    expect(addon_save_blob() == before_dev, "settings save keeps the pre-dev add-on blob");
+    expect(addon_built(AddonId::Dash), "the dev build still applies in memory");
 
     return g_failed;
 }

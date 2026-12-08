@@ -387,6 +387,8 @@ void test_presentation() {
     expect(moji_box_open(MM64R_MOJI_TASK_ON | MM64R_MOJI_LIVE), "a live message task is an open text box");
     expect(moji_box_open(MM64R_MOJI_TASK_ON | MM64R_MOJI_DRAW), "a drawing window is an open text box");
     expect(!remaster::cutscene_skip_enabled(), "intro skip stays off until the script advance exists");
+    expect(remaster::game_esc(true) == remaster::GameEsc::DismissPrompt, "Esc cancels the quit dialog");
+    expect(remaster::game_esc(false) == remaster::GameEsc::OpenSettings, "Esc opens Settings when no dialog is up");
 
     uint8_t matrix[64] = {};
     int16_t xx = 1;
