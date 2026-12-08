@@ -124,6 +124,8 @@ std::map<std::string, StoryFlags> g_stories;
 std::string g_story_key;
 std::atomic<bool> g_config_dirty{false};
 std::atomic<bool> g_config_hold{false};
+std::string g_pre_dev_blob;
+bool g_have_pre_dev = false;
 std::atomic<int> g_confirm{0};
 
 struct Lock {
@@ -767,8 +769,7 @@ AddonEdit addon_tick(const AddonView& world) {
     return edit;
 }
 
-std::string addon_save_blob() {
-    const Lock lock;
+std::string write_addon_blob() {
     if (!g_story_key.empty()) {
         g_stories[g_story_key] = capture_story();
     }
@@ -794,6 +795,14 @@ std::string addon_save_blob() {
         out << '\n' << item.first << '\t' << ping << '\t' << vault << '\t' << (item.second.flutter ? 1 : 0);
     }
     return out.str();
+}
+
+std::string addon_save_blob() {
+    const Lock lock;
+    if (g_config_hold.load() && g_have_pre_dev) {
+        return g_pre_dev_blob;
+    }
+    return write_addon_blob();
 }
 
 void addon_load_blob(const std::string& blob) {
@@ -1668,6 +1677,11 @@ bool addon_resonance_on() {
 }
 
 void addon_hold_config_save() {
+    const Lock lock;
+    if (!g_have_pre_dev) {
+        g_pre_dev_blob = write_addon_blob();
+        g_have_pre_dev = true;
+    }
     g_config_hold.store(true);
     g_config_dirty.store(false);
 }
