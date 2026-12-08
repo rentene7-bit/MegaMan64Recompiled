@@ -389,6 +389,20 @@ void test_presentation() {
     expect(!remaster::cutscene_skip_enabled(), "intro skip stays off until the script advance exists");
     expect(remaster::game_esc(true) == remaster::GameEsc::DismissPrompt, "Esc cancels the quit dialog");
     expect(remaster::game_esc(false) == remaster::GameEsc::OpenSettings, "Esc opens Settings when no dialog is up");
+    const uint16_t pause = 0x1000;
+    const uint16_t jump = 0x8000;
+    remaster::MenuCloseStep held = remaster::release_menu_close(true, pause, false, 0);
+    expect(held.was_open && held.buttons == 0, "an open menu sends the game no buttons");
+    remaster::MenuCloseStep closing = remaster::release_menu_close(false, pause | 0x0008, held.was_open, held.suppress);
+    expect(closing.buttons == 0x0008 && (closing.suppress & pause) != 0, "Enter closing Settings does not press Start");
+    remaster::MenuCloseStep still = remaster::release_menu_close(false, pause | 0x0008, closing.was_open, closing.suppress);
+    expect(still.buttons == 0x0008, "Start stays out until Enter is released");
+    remaster::MenuCloseStep released = remaster::release_menu_close(false, 0x0008, still.was_open, still.suppress);
+    expect(released.suppress == 0 && released.buttons == 0x0008, "releasing Enter ends the swallow");
+    remaster::MenuCloseStep again = remaster::release_menu_close(false, pause, released.was_open, released.suppress);
+    expect(again.buttons == pause, "Start works again after it was released");
+    remaster::MenuCloseStep confirm = remaster::release_menu_close(false, jump, true, 0);
+    expect((confirm.buttons & jump) == 0, "controller A is swallowed the same way");
 
     uint8_t matrix[64] = {};
     int16_t xx = 1;
