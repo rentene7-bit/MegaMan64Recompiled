@@ -66,7 +66,7 @@
                 </div>
                 <div class="config__wrapper">
                     <p data-if="cur_config_index == 20">
-                        A loaded disc can be indexed for XA voices, but the dialogue hook does not yet pass a voice id, so spoken lines stay on the N64 track. No synthesized actor voices are created.
+                        Dialogue opcodes that carry a voice id play that line from your own disc. The id's byte order still needs a play-test, and a missing disc or id leaves the N64 track alone. No synthesized actor voices are created.
                     </p>
                     <p data-if="cur_config_index == 21">
                         Easy makes a hit on you three quarters of the original. Hard does not raise that hit, and hits on other actors are not scaled. Normal leaves the hit alone.
