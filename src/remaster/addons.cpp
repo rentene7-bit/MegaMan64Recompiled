@@ -1689,6 +1689,14 @@ bool sonar() {
     return tool_hooks().sonar;
 }
 
+bool grapple() {
+    return tool_hooks().grapple;
+}
+
+bool coolant() {
+    return tool_hooks().coolant;
+}
+
 bool fusion() {
     return tool_hooks().fusion;
 }

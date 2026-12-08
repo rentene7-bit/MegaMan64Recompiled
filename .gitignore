@@ -43,8 +43,9 @@ patches/*.o
 patches/*.d
 patches/*.map
 
-# Output C files
+# Output C files. The stamp is written inside RecompiledFuncs during configure.
 RecompiledFuncs/
+RecompiledFuncs/.n64recomp-stamp
 RecompiledPatches/
 
 # Linux build output

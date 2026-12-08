@@ -725,6 +725,9 @@ int main(int argc, char** argv) {
     REGISTER_FUNC(remaster_enemy_pool);
     REGISTER_FUNC(remaster_retarget_player);
     REGISTER_FUNC(remaster_note_boss_bar);
+    REGISTER_FUNC(remaster_addons_on_player);
+    REGISTER_FUNC(remaster_scale_move);
+    REGISTER_FUNC(remaster_chest_reward);
     REGISTER_FUNC(remaster_shot_spawn);
     REGISTER_FUNC(remaster_shot_hit);
     REGISTER_FUNC(remaster_scene_reload);

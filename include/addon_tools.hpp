@@ -28,6 +28,8 @@ struct ToolHooks {
 
 ToolHooks tool_hooks();
 bool sonar();
+bool grapple();
+bool coolant();
 bool fusion();
 int deep_gate_floor();
 void note_deep_gate_floor(int floor);
