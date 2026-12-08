@@ -3,7 +3,10 @@
 #include "addon_feedback.hpp"
 
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <sstream>
 #include <string>
 
 namespace {
@@ -426,6 +429,55 @@ int run_addon_b_tests() {
     expect(remaster::addon_feedback_line().find("burrowers") == std::string::npos, "the ruin does not show the guild cue");
     on_field_action(0x00, 0, kActionButton);
     expect(active_contract() == 0, "C-down at the tower takes the first contract");
+
+    release_disk_save();
+    enter_sunken();
+    expect(underwater(), "sunken is on before the first save bind");
+    bind_save_key("fresh|");
+    expect(underwater(), "binding a new key does not clear the sunken state");
+
+    reset();
+    release_disk_save();
+    const auto save_dir = std::filesystem::temp_directory_path() / "mm64-addon-b-keyed";
+    std::filesystem::remove_all(save_dir);
+    std::filesystem::create_directories(save_dir);
+    {
+        std::ofstream out(save_dir / "remaster-addons-b.txt", std::ios::binary);
+        out << "@@slot.bin|\r\nreputation=42\r\nstory=1\r\n";
+    }
+    expect(load_from_folder(save_dir), "a keyed add-on file loads");
+    bind_save_key("slot.bin|");
+    expect(reputation() == 42, "the first bind applies the keyed blob");
+    expect(story_complete(), "a CRLF boolean loads");
+    expect(save_to_folder(save_dir), "the keyed file can be written again");
+    {
+        std::ifstream in(save_dir / "remaster-addons-b.txt", std::ios::binary);
+        std::stringstream buffer;
+        buffer << in.rdbuf();
+        const std::string text = buffer.str();
+        expect(text.find("reputation=42") != std::string::npos, "saving does not replace the loaded blob with defaults");
+        expect(text.find('\r') == std::string::npos, "the add-on file is written without CR");
+    }
+    const std::string clean = serialize();
+    note_external_edit();
+    dev_trigger(34);
+    expect(serialize() != clean, "the dev trigger changes host state");
+    bind_save_key("other|");
+    expect(disk_save_held(), "a save-key change keeps the dev hold");
+    bind_save_key("slot.bin|");
+    expect(reputation() == 42, "the dev edit was not stored on the previous key");
+    release_disk_save();
+    const auto tick_dir = save_dir / "tick";
+    std::filesystem::create_directories(tick_dir);
+    reset();
+    bind_save_folder(tick_dir);
+    for (int i = 0; i < 60; ++i) {
+        tick(0.1);
+    }
+    expect(std::filesystem::exists(tick_dir / "remaster-addons-b.txt"), "tick writes the add-on file under the save lock");
+    std::filesystem::remove_all(save_dir);
+
+    reset();
     note_external_edit();
     expect(disk_save_held(), "a dev edit does not write the add-on file");
     const int zenny_before_edit = zenny();

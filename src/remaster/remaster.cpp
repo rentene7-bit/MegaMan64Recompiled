@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <cstring>
 #include <fstream>
+#include <mutex>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -23,6 +24,8 @@ namespace {
 
 std::filesystem::path g_app_folder;
 SaveIdentityCache g_save_identity;
+std::mutex g_identity_mu;
+std::string g_autosave_signature;
 std::optional<std::chrono::steady_clock::time_point> g_clock_override;
 std::atomic<int> g_draw_distance{static_cast<int>(DrawDistance::Off)};
 std::atomic<int> g_texture_budget{static_cast<int>(TextureBudget::Mb512)};
@@ -89,7 +92,7 @@ bool copy_file_limited(const std::filesystem::path& from, const std::filesystem:
 
 void set_app_folder(const std::filesystem::path& folder) {
     g_app_folder = folder;
-    addons::bind_save_folder(folder.string());
+    addons::bind_save_folder(folder);
 }
 
 std::filesystem::path app_folder() {
@@ -145,6 +148,7 @@ std::string cached_save_identity(SaveIdentityCache& cache, std::chrono::steady_c
 }
 
 std::string save_file_identity() {
+    std::lock_guard<std::mutex> lock(g_identity_mu);
     const auto now = clock_now();
     if (g_save_identity.ready && now - g_save_identity.at < std::chrono::seconds(3)) {
         return g_save_identity.key;
@@ -627,6 +631,7 @@ WindowFit fit_window_to_display(int desired_w, int desired_h, int display_w, int
 }
 
 void request_field_save() {
+    std::lock_guard<std::mutex> lock(g_identity_mu);
     g_last_autosave = {};
 }
 
@@ -636,6 +641,7 @@ void tick_autosave() {
         return;
     }
 #endif
+    std::lock_guard<std::mutex> lock(g_identity_mu);
     if (g_app_folder.empty()) {
         return;
     }
@@ -644,7 +650,6 @@ void tick_autosave() {
         return;
     }
     g_last_autosave = now;
-    g_save_identity.ready = false;
     std::error_code ec;
     std::vector<std::filesystem::path> saves;
     auto consider = [&](const std::filesystem::path& path) {
@@ -661,8 +666,43 @@ void tick_autosave() {
     if (saves.empty()) {
         return;
     }
+    std::string signature;
+    for (const auto& save : saves) {
+        const auto bytes = save.u8string();
+        signature.append(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+        signature.push_back(':');
+        const auto size = std::filesystem::file_size(save, ec);
+        signature += ec ? std::string("err") : std::to_string(size);
+        signature.push_back(':');
+        const auto stamp = std::filesystem::last_write_time(save, ec);
+        signature += ec ? std::string("err") : std::to_string(stamp.time_since_epoch().count());
+        signature.push_back(';');
+        ec.clear();
+    }
     const auto dest_root = g_app_folder / "autosave";
-    std::filesystem::create_directories(dest_root, ec);
+    if (signature == g_autosave_signature && std::filesystem::is_directory(dest_root / "slot0", ec)) {
+        return;
+    }
+    ec.clear();
+    const auto staging = dest_root / "slot_next";
+    std::filesystem::remove_all(staging, ec);
+    std::filesystem::create_directories(staging, ec);
+    uint64_t budget = 32ull << 20;
+    bool copied = true;
+    for (const auto& save : saves) {
+        std::filesystem::path relative = save.lexically_relative(g_app_folder);
+        if (relative.empty() || *relative.begin() == "..") {
+            relative = save.filename();
+        }
+        if (!copy_file_limited(save, staging / relative, budget)) {
+            copied = false;
+            break;
+        }
+    }
+    if (!copied) {
+        std::filesystem::remove_all(staging, ec);
+        return;
+    }
     std::filesystem::remove_all(dest_root / "slot3", ec);
     ec.clear();
     std::filesystem::rename(dest_root / "slot2", dest_root / "slot3", ec);
@@ -670,17 +710,13 @@ void tick_autosave() {
     std::filesystem::rename(dest_root / "slot1", dest_root / "slot2", ec);
     ec.clear();
     std::filesystem::rename(dest_root / "slot0", dest_root / "slot1", ec);
-    uint64_t budget = 32ull << 20;
-    for (const auto& save : saves) {
-        std::filesystem::path relative = save.lexically_relative(g_app_folder);
-        if (relative.empty() || *relative.begin() == "..") {
-            relative = save.filename();
-        }
-        copy_file_limited(save, dest_root / "slot0" / relative, budget);
-        if (budget == 0) {
-            break;
-        }
+    ec.clear();
+    std::filesystem::rename(staging, dest_root / "slot0", ec);
+    if (ec) {
+        std::filesystem::rename(dest_root / "slot1", dest_root / "slot0", ec);
+        return;
     }
+    g_autosave_signature = signature;
 }
 
 } // namespace remaster

@@ -896,7 +896,11 @@ void load_voice_map(const std::filesystem::path& disc_path, const std::vector<Xa
             pos = id_at + 4;
             continue;
         }
-        auto quote = text.find('"', text.find(':', stream_at) + 1);
+        const auto stream_colon = text.find(':', stream_at);
+        if (stream_colon == std::string::npos) {
+            break;
+        }
+        auto quote = text.find('"', stream_colon + 1);
         auto end = quote == std::string::npos ? std::string::npos : text.find('"', quote + 1);
         if (quote == std::string::npos || end == std::string::npos) {
             break;
@@ -936,6 +940,9 @@ void load_voice_map(const std::filesystem::path& disc_path, const std::vector<Xa
                 out[static_cast<uint32_t>(id)] = over;
                 break;
             }
+        }
+        if (end < pos) {
+            break;
         }
         pos = end + 1;
     }
