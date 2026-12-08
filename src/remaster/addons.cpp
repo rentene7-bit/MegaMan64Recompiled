@@ -1705,6 +1705,13 @@ void addon_hold_config_save() {
     g_config_dirty.store(false);
 }
 
+void addon_release_config_save() {
+    const Lock lock;
+    g_config_hold.store(false);
+    g_have_pre_dev = false;
+    g_pre_dev_blob.clear();
+}
+
 bool addon_config_save_held() {
     return g_config_hold.load();
 }

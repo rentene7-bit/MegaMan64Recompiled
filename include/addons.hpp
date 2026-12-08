@@ -352,6 +352,8 @@ bool addon_take_config_dirty();
 /* A dev-room edit. Drops a pending general.json write and ignores new ones. */
 void addon_hold_config_save();
 bool addon_config_save_held();
+/* Tests drop the hold. The game keeps it for the rest of the process. */
+void addon_release_config_save();
 void addon_note_player_shot();
 bool addon_take_player_shot();
 bool addon_resonance_on();

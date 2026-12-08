@@ -821,6 +821,7 @@ void test_dev_room() {
     remaster::dev_room::set_enabled(false);
     remaster::addon_reset();
     remaster::addons::reset();
+    remaster::addon_release_config_save();
 }
 
 void test_autosave(const std::filesystem::path& dir) {
