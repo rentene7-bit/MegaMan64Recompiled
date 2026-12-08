@@ -42,4 +42,15 @@ rm -rf AppDir/usr/lib/libgmodule*
 rm -rf AppDir/usr/lib/gio/modules/*.so
 rm -rf AppDir/usr/lib/libwayland*
 
-./deploy/usr/bin/linuxdeploy-plugin-appimage --appdir=AppDir
+# The type2 runtime download sometimes returns a transient GitHub status.
+# Retry that step instead of failing a build that already compiled.
+packaged=0
+for attempt in 1 2 3 4 5; do
+  if ./deploy/usr/bin/linuxdeploy-plugin-appimage --appdir=AppDir; then
+    packaged=1
+    break
+  fi
+  echo "appimagetool failed (attempt ${attempt}); retrying"
+  sleep 20
+done
+test "$packaged" = 1

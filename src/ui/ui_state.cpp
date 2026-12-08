@@ -24,6 +24,8 @@
 #include "ui_rml_hacks.hpp"
 #include "ui_elements.h"
 #include "ui_mod_menu.h"
+#include "remaster_ui.h"
+#include "remaster.hpp"
 #include "ui_mod_installer.h"
 #include "ui_renderer.h"
 
@@ -557,6 +559,8 @@ void draw_hook(plume::RenderCommandList* command_list, plume::RenderFramebuffer*
         return;
     }
 
+    remaster_ui::on_frame(ultramodern::is_game_started());
+
     // Return to the launcher if no menu is open and the game isn't started.
     if (!recompui::is_any_context_shown() && !ultramodern::is_game_started()) {
         recompui::show_context(recompui::get_launcher_context_id(), "");
@@ -703,14 +707,20 @@ void draw_hook(plume::RenderCommandList* command_list, plume::RenderFramebuffer*
             }
         }
 
-        // If the config menu isn't open and the game has been started and either the escape key or select button are pressed, open the config menu.
+        // Escape or the menu button opens Settings, unless a prompt such as
+        // the quit dialog is already up. Esc cancels that prompt.
         if (!config_was_open && ultramodern::is_game_started()) {
             bool open_config = false;
+            bool dismiss_prompt = false;
 
             switch (cur_event.type) {
             case SDL_EventType::SDL_KEYDOWN:
                 if (cur_event.key.keysym.scancode == SDL_Scancode::SDL_SCANCODE_ESCAPE) {
-                    open_config = true;
+                    if (remaster::game_esc(recompui::is_prompt_open()) == remaster::GameEsc::DismissPrompt) {
+                        dismiss_prompt = true;
+                    } else {
+                        open_config = true;
+                    }
                 }
                 break;
             case SDL_EventType::SDL_CONTROLLERBUTTONDOWN:
@@ -724,7 +734,9 @@ void draw_hook(plume::RenderCommandList* command_list, plume::RenderFramebuffer*
                 break;
             }
 
-            if (open_config) {
+            if (dismiss_prompt) {
+                recompui::close_prompt();
+            } else if (open_config) {
                 recompui::show_context(recompui::get_config_context_id(), "");
             }
         }

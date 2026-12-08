@@ -1,0 +1,77 @@
+<template name="config-menu__remaster">
+    <head>
+    </head>
+    <body>
+        <form class="config__form">
+            <div class="config__hz-wrapper">
+                <div class="config__wrapper" data-event-mouseout="set_cur_config_index(-1)">
+                    <div class="config-option" data-event-mouseover="set_cur_config_index(20)">
+                        <label class="config-option__title">Second disc</label>
+                        <div class="config-option__list">
+                            <button class="nav-vert" onclick="select_secondary_disc">Select language disc</button>
+                            <button class="nav-vert" onclick="select_bonus_disc">Select bonus disc</button>
+                        </div>
+                        <label>{{remaster_audio_summary}}</label>
+                    </div>
+                    <div class="config-option" data-event-mouseover="set_cur_config_index(21)">
+                        <label class="config-option__title">Difficulty</label>
+                        <div class="config-option__list">
+                            <input type="radio" class="nav-vert" name="remaster_difficulty" data-checked="remaster_difficulty" value="Easy" id="remaster_diff_easy"/>
+                            <label class="config-option__tab-label" for="remaster_diff_easy">Easy</label>
+                            <input type="radio" class="nav-vert" name="remaster_difficulty" data-checked="remaster_difficulty" value="Normal" id="remaster_diff_normal"/>
+                            <label class="config-option__tab-label" for="remaster_diff_normal">Normal</label>
+                            <input type="radio" class="nav-vert" name="remaster_difficulty" data-checked="remaster_difficulty" value="Hard" id="remaster_diff_hard"/>
+                            <label class="config-option__tab-label" for="remaster_diff_hard">Hard</label>
+                        </div>
+                    </div>
+                    <div class="config-option" data-event-mouseover="set_cur_config_index(22)">
+                        <label class="config-option__title">New Game+</label>
+                        <div class="config-option__list">
+                            <input type="radio" class="nav-vert" name="remaster_ngplus" data-checked="remaster_ngplus" value="Off" id="remaster_ng_off"/>
+                            <label class="config-option__tab-label" for="remaster_ng_off">Off</label>
+                            <input type="radio" class="nav-vert" name="remaster_ngplus" data-checked="remaster_ngplus" value="On" id="remaster_ng_on"/>
+                            <label class="config-option__tab-label" for="remaster_ng_on">On</label>
+                        </div>
+                    </div>
+                    <div class="config-option" data-event-mouseover="set_cur_config_index(23)">
+                        <label class="config-option__title">Aim</label>
+                        <div class="config-option__list">
+                            <input type="radio" class="nav-vert" name="remaster_aim_mode" data-checked="remaster_aim_mode" value="Stick" id="remaster_aim_stick"/>
+                            <label class="config-option__tab-label" for="remaster_aim_stick">Stick</label>
+                            <input type="radio" class="nav-vert" name="remaster_aim_mode" data-checked="remaster_aim_mode" value="Gyro" id="remaster_aim_gyro"/>
+                            <label class="config-option__tab-label" for="remaster_aim_gyro">Gyro</label>
+                            <input type="radio" class="nav-vert" name="remaster_aim_mode" data-checked="remaster_aim_mode" value="Both" id="remaster_aim_both"/>
+                            <label class="config-option__tab-label" for="remaster_aim_both">Both</label>
+                        </div>
+                    </div>
+                    <div class="config-option" data-event-mouseover="set_cur_config_index(25)">
+                        <label class="config-option__title">Motion comfort</label>
+                        <div class="config-option__list">
+                            <input type="radio" class="nav-vert" name="remaster_comfort" data-checked="remaster_comfort" value="Off" id="remaster_comfort_off"/>
+                            <label class="config-option__tab-label" for="remaster_comfort_off">Off</label>
+                            <input type="radio" class="nav-vert" name="remaster_comfort" data-checked="remaster_comfort" value="On" id="remaster_comfort_on"/>
+                            <label class="config-option__tab-label" for="remaster_comfort_on">On</label>
+                        </div>
+                    </div>
+                </div>
+                <div class="config__wrapper">
+                    <p data-if="cur_config_index == 20">
+                        A loaded disc can be indexed for XA voices, but the dialogue hook does not yet pass a voice id, so spoken lines stay on the N64 track. No synthesized actor voices are created.
+                    </p>
+                    <p data-if="cur_config_index == 21">
+                        Easy makes a hit on you three quarters of the original. Hard does not raise that hit, and hits on other actors are not scaled. Normal leaves the hit alone.
+                    </p>
+                    <p data-if="cur_config_index == 22">
+                        New Game+ lowers a hit on you by 32/256. It does not raise the damage you deal. It applies on top of the difficulty above.
+                    </p>
+                    <p data-if="cur_config_index == 23">
+                        Stick uses the right stick. Gyro adds the controller gyro, including on a handheld. Both uses them together. The same choice exists on every PC.
+                    </p>
+                    <p data-if="cur_config_index == 25">
+                        Advances fades twice as fast, 8 steps instead of 4. It does not change reverb or voices.
+                    </p>
+                </div>
+            </div>
+        </form>
+    </body>
+</template>
