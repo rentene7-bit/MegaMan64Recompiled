@@ -110,6 +110,10 @@ void addon_reset();
 /* Flag id for a built tool, or -1. */
 int addon_built_flag(AddonId id);
 
+/* Dev-room grant. Sets the same built bit the game reads, including dash and grapple. */
+void addon_force_built(AddonId id);
+void addon_force_all_built();
+
 /* Buster shot halfwords written by func_8007B814. 0x6208 is the heavy path. */
 constexpr int kShotLight = 0x4208;
 constexpr int kShotHeavy = 0x6208;
@@ -348,6 +352,8 @@ bool addon_take_config_dirty();
 /* A dev-room edit. Drops a pending general.json write and ignores new ones. */
 void addon_hold_config_save();
 bool addon_config_save_held();
+/* Tests drop the hold. The game keeps it for the rest of the process. */
+void addon_release_config_save();
 void addon_note_player_shot();
 bool addon_take_player_shot();
 bool addon_resonance_on();

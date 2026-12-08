@@ -525,6 +525,25 @@ std::string addon_status_line(AddonId id) {
     return out.str();
 }
 
+void addon_force_built(AddonId id) {
+    const Lock lock;
+    const int index = index_of(id);
+    if (index == 0) {
+        return;
+    }
+    g.junk[index] = true;
+    g.built[index] = true;
+    if (g.level[index] < 1) {
+        g.level[index] = 1;
+    }
+}
+
+void addon_force_all_built() {
+    for (int id = static_cast<int>(AddonId::Grapple); id <= static_cast<int>(AddonId::Vaults); ++id) {
+        addon_force_built(static_cast<AddonId>(id));
+    }
+}
+
 int addon_built_flag(AddonId id) {
     const Lock lock;
     const int index = index_of(id);
@@ -1684,6 +1703,13 @@ void addon_hold_config_save() {
     }
     g_config_hold.store(true);
     g_config_dirty.store(false);
+}
+
+void addon_release_config_save() {
+    const Lock lock;
+    g_config_hold.store(false);
+    g_have_pre_dev = false;
+    g_pre_dev_blob.clear();
 }
 
 bool addon_config_save_held() {

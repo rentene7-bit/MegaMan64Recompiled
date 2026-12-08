@@ -1,5 +1,10 @@
 #include "remaster.hpp"
 #include "remaster_flags.h"
+#include "remaster_guest.hpp"
+#include "dev_room.hpp"
+#include "addons.hpp"
+#include "addon_tools.hpp"
+#include "remaster_addons.hpp"
 #include "tally.hpp"
 #include "life_gauge.h"
 #include "play_gate.h"
@@ -14,6 +19,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -686,6 +692,152 @@ void test_dialogue_hooks() {
     expect(count("before_vram = 0x80061798") == 1, "func_80061798 has one entry address");
 }
 
+struct DevMem : remaster::guest::GuestMem {
+    std::map<uint32_t, uint64_t> cell;
+    uint8_t read_u8(uint32_t addr) const override {
+        const auto it = cell.find(addr);
+        return it == cell.end() ? 0 : static_cast<uint8_t>(it->second);
+    }
+    void write_u8(uint32_t addr, uint8_t value) override { cell[addr] = value; }
+    uint16_t read_u16(uint32_t addr) const override {
+        const auto it = cell.find(addr);
+        return it == cell.end() ? 0 : static_cast<uint16_t>(it->second);
+    }
+    void write_u16(uint32_t addr, uint16_t value) override { cell[addr] = value; }
+    int16_t read_s16(uint32_t addr) const override { return static_cast<int16_t>(read_u16(addr)); }
+    void write_s16(uint32_t addr, int16_t value) override { write_u16(addr, static_cast<uint16_t>(value)); }
+    uint32_t read_u32(uint32_t addr) const override {
+        const auto it = cell.find(addr);
+        return it == cell.end() ? 0 : static_cast<uint32_t>(it->second);
+    }
+    void write_u32(uint32_t addr, uint32_t value) override { cell[addr] = value; }
+    int32_t read_s32(uint32_t addr) const override { return static_cast<int32_t>(read_u32(addr)); }
+    void write_s32(uint32_t addr, int32_t value) override { write_u32(addr, static_cast<uint32_t>(value)); }
+};
+
+void test_dev_room() {
+    using remaster::dev_room::kKeyDown;
+    using remaster::dev_room::kKeyReturn;
+    expect(remaster::dev_room::kKeyF10 == 67, "F10 is SDL scancode 67");
+    char arg0[] = "mm64";
+    char flag[] = "--dev-room";
+    char* with_flag[] = {arg0, flag};
+    char* plain[] = {arg0};
+    expect(remaster::dev_room::requested(2, with_flag, nullptr), "--dev-room requests the menu");
+    expect(!remaster::dev_room::requested(1, plain, nullptr), "a normal launch does not request the menu");
+    expect(!remaster::dev_room::requested(1, plain, "0"), "MM64_DEV=0 stays off");
+    expect(remaster::dev_room::requested(1, plain, "1"), "MM64_DEV=1 requests the menu");
+
+    remaster::addon_reset();
+    remaster::addons::reset();
+    remaster::dev_room::set_enabled(false);
+    expect(!remaster::dev_room::note_key(67), "scancode 67 does nothing without the flag");
+    expect(!remaster::dev_room::note_key(69), "F12 does nothing without the flag");
+    expect(!remaster::dev_room::menu_open(), "the menu stays closed without the flag");
+    expect(remaster::dev_room::line().empty(), "the overlay is empty without the flag");
+    DevMem blocked;
+    remaster::dev_room::apply(blocked);
+    expect(blocked.read_u16(remaster::kWeaponGuest) == 0, "a disabled apply writes no weapons");
+
+    const uint16_t half = remaster::dev_room::special_weapon_half();
+    expect(remaster::weapon_ownership_bit(1) == 0x4000, "buster index 1 is bit 15-1");
+    expect(remaster::weapon_scene_flag(1) == 0x4C1, "buster index 1 is scene flag 0x4C1");
+    expect(half == 0xFFFC, "the grant covers indices 0 through 13");
+    expect((half & remaster::weapon_ownership_bit(1)) == 0x4000, "the grant includes the buster");
+    expect((half & remaster::weapon_ownership_bit(13)) == remaster::weapon_ownership_bit(13), "the grant includes special 13");
+    expect((half & remaster::weapon_ownership_bit(14)) == 0, "index 14 stays clear");
+    expect((half & remaster::weapon_ownership_bit(15)) == 0, "index 15 stays clear");
+
+    remaster::dev_room::set_enabled(true);
+    expect(remaster::dev_room::note_key(67), "scancode 67 opens the menu when the flag is on");
+    expect(remaster::dev_room::note_key(26), "an unused key is consumed while the menu is open");
+    expect(remaster::dev_room::menu_open(), "the menu is open");
+    expect(remaster::dev_room::line().find("Grant special weapons") != std::string::npos, "the first row is weapons");
+    DevMem mem;
+    mem.write_u16(remaster::kWeaponGuest, 0x0001);
+    expect(remaster::dev_room::note_key(kKeyReturn), "Enter confirms the row");
+    remaster::dev_room::apply(mem);
+    expect(mem.read_u16(remaster::kWeaponGuest) == static_cast<uint16_t>(0xFFFC | 0x0001), "weapons are ORed into the halfword");
+
+    expect(remaster::dev_room::note_key(kKeyDown), "Down moves to zenny");
+    remaster::dev_room::note_key(kKeyReturn);
+    remaster::dev_room::apply(mem);
+    expect(mem.read_u16(remaster::kZennyGuest) == 65535, "zenny is the full halfword");
+    expect(remaster::addons::disk_save_held(), "dev zenny stays out of remaster-addons-b.txt");
+
+    remaster::dev_room::note_key(kKeyDown);
+    remaster::dev_room::note_key(kKeyReturn);
+    remaster::dev_room::apply(mem);
+    expect(mem.read_u8(remaster::kPartByteGuest) == 1, "the confirmed part byte is written");
+
+    remaster::dev_room::note_key(kKeyDown);
+    remaster::dev_room::note_key(kKeyReturn);
+    remaster::dev_room::apply(mem);
+    expect(remaster::addon_built(remaster::AddonId::Dash), "dash is built");
+    expect(remaster::addon_built(remaster::AddonId::Grapple), "grapple is built");
+    expect(remaster::tools::grapple(), "grapple uses the built bit the game reads");
+    expect(remaster::addons::tool_hooks().grapple, "the host grapple hook is on");
+
+    mem.write_s16(remaster::kHpGuest, 12);
+    mem.write_s16(0x80204A60u, 80);
+    remaster::dev_room::note_key(kKeyDown);
+    remaster::dev_room::note_key(kKeyReturn);
+    remaster::dev_room::apply(mem);
+    expect(mem.read_s16(remaster::kHpGuest) == 80, "health refills to the player's max");
+    mem.write_s16(0x80204A60u, 160);
+    mem.write_s16(remaster::kHpGuest, 12);
+    remaster::dev_room::note_key(kKeyReturn);
+    remaster::dev_room::apply(mem);
+    expect(mem.read_s16(remaster::kHpGuest) == 160, "a 160 max still refills to 160");
+    mem.write_s16(remaster::kHpGuest, 200);
+    remaster::dev_room::note_key(kKeyReturn);
+    remaster::dev_room::apply(mem);
+    expect(mem.read_s16(remaster::kHpGuest) == 200, "a higher health value is left alone");
+
+    remaster::dev_room::note_key(kKeyDown);
+    remaster::dev_room::note_key(kKeyReturn);
+    expect(remaster::dev_room::blocks_damage(), "invincible zeroes the existing hurt hook");
+    remaster::dev_room::note_key(kKeyReturn);
+    expect(!remaster::dev_room::blocks_damage(), "invincible toggles back off");
+
+    remaster::dev_room::note_key(kKeyDown);
+    for (int i = 0; i < 16; ++i) {
+        remaster::dev_room::note_pad(remaster::dev_room::kPadRight, true);
+        remaster::dev_room::note_pad(remaster::dev_room::kPadRight, false);
+    }
+    expect(remaster::dev_room::line().find("#17") != std::string::npos, "the list reaches add-on 17");
+    remaster::addon_reset();
+    remaster::dev_room::note_key(kKeyReturn);
+    remaster::dev_room::apply(mem);
+    expect(remaster::addon_built(remaster::AddonId::Dash), "the list builds dash");
+    for (int i = 0; i < 7; ++i) {
+        remaster::dev_room::note_pad(remaster::dev_room::kPadRight, true);
+        remaster::dev_room::note_pad(remaster::dev_room::kPadRight, false);
+    }
+    expect(remaster::dev_room::line().find("#24") != std::string::npos, "the list reaches add-on 24");
+    remaster::dev_room::note_pad(remaster::dev_room::kPadA, true);
+    remaster::dev_room::apply(mem);
+    expect(remaster::dev_room::line().find("Sunken") != std::string::npos, "add-on 24 triggers the sunken state");
+
+    remaster::dev_room::note_key(kKeyDown);
+    remaster::dev_room::note_key(kKeyReturn);
+    expect(remaster::dev_room::line().find("Warp skipped") != std::string::npos, "warp explains that it was skipped");
+
+    remaster::dev_room::set_enabled(false);
+    expect(!remaster::dev_room::menu_open(), "clearing the flag closes the menu");
+    expect(remaster::dev_room::line().empty(), "clearing the flag hides the overlay");
+    expect(!remaster::dev_room::note_pad(remaster::dev_room::kPadBack, true), "Back does nothing without the flag");
+    remaster::dev_room::set_enabled(true);
+    remaster::dev_room::note_pad(remaster::dev_room::kPadBack, true);
+    expect(!remaster::dev_room::menu_open(), "Back alone does not open the menu");
+    expect(remaster::dev_room::note_pad(remaster::dev_room::kPadLeftStick, true), "Back+L3 opens the menu");
+    expect(remaster::dev_room::menu_open(), "the controller combo opens the menu");
+    remaster::dev_room::set_enabled(false);
+    remaster::addon_reset();
+    remaster::addons::reset();
+    remaster::addon_release_config_save();
+}
+
 void test_autosave(const std::filesystem::path& dir) {
     std::filesystem::create_directories(dir);
     {
@@ -716,6 +868,7 @@ int main() {
     test_chd(dir);
     test_presentation();
     test_autosave(dir / "app");
+    test_dev_room();
     g_failed += run_idea_tests();
     g_failed += run_addon_tests();
     g_failed += run_addon_b_tests();

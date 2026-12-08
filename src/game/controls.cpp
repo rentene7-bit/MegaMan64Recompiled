@@ -3,6 +3,7 @@
 #include "librecomp/helpers.hpp"
 #include "recomp_input.h"
 #include "remaster.hpp"
+#include "dev_room.hpp"
 #ifdef MM64R_RESEARCH
 #include "research.hpp"
 #endif
@@ -143,6 +144,11 @@ bool recomp::get_n64_input(int controller_num, uint16_t* buttons_out, float* x_o
                 cur_x = std::clamp(cur_x + gyro_x, -1.0f, 1.0f);
                 cur_y = std::clamp(cur_y + gyro_y, -1.0f, 1.0f);
             }
+        }
+        if (remaster::dev_room::menu_open()) {
+            cur_buttons = 0;
+            cur_x = 0.0f;
+            cur_y = 0.0f;
         }
         if (remaster::one_handed()) {
             const uint16_t rotate_left = cur_buttons & 0x2000;

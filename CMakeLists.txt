@@ -247,6 +247,7 @@ set (SOURCES
         ${CMAKE_SOURCE_DIR}/src/remaster/addons.cpp
         ${CMAKE_SOURCE_DIR}/src/remaster/addons_b.cpp
         ${CMAKE_SOURCE_DIR}/src/remaster/guest_logic.cpp
+        ${CMAKE_SOURCE_DIR}/src/remaster/dev_room.cpp
         ${CMAKE_SOURCE_DIR}/src/remaster/upscale.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/ui_remaster.cpp
 

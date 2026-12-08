@@ -9,6 +9,7 @@
 #include "addon_feedback.hpp"
 #include "addon_tools.hpp"
 #include "remaster_guest.hpp"
+#include "dev_room.hpp"
 #include "zelda_config.h"
 #include "xa_voice.hpp"
 #ifdef MM64R_RESEARCH
@@ -500,9 +501,13 @@ extern "C" void remaster_scale_damage(uint8_t* rdram, recomp_context* ctx) {
     hit.victim_is_player = true;
     hit.decoy = remaster::addon_decoy_ticks() > 0;
     const remaster::OutgoingHitOut out = remaster::adjust_outgoing_hit(hit);
-    g_scaled_amount = out.amount;
+    int dealt = out.amount;
+    if (remaster::dev_room::blocks_damage()) {
+        dealt = 0;
+    }
+    g_scaled_amount = dealt;
     g_scaled_hit = true;
-    ctx->r17 = static_cast<gpr>(static_cast<int64_t>(out.amount));
+    ctx->r17 = static_cast<gpr>(static_cast<int64_t>(dealt));
 }
 
 extern "C" void remaster_enemy_pool(uint8_t* rdram, recomp_context* ctx) {
@@ -1001,6 +1006,7 @@ extern "C" void remaster_addons_on_player(uint8_t* rdram, recomp_context* ctx) {
     const int area = MEM_BU(0, guest_at(0x801BC438));
     const int entrance = MEM_BU(0, guest_at(0x801BC439));
     RdramGuest mem(rdram);
+    remaster::dev_room::apply(mem);
     const int zenny = remaster::guest::read_zenny(mem);
     const int frames = static_cast<uint16_t>(MEM_H(0, guest_at(0x801BC3F6)));
     remaster::addons::note_zenny(zenny);
