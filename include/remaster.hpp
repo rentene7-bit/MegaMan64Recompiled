@@ -15,6 +15,13 @@
 
 namespace remaster {
 
+/* Esc in a running game. A quit prompt is already up, so Esc cancels it
+ * instead of opening Settings over the faded dialog. */
+enum class GameEsc { OpenSettings, DismissPrompt };
+inline GameEsc game_esc(bool prompt_open) {
+    return prompt_open ? GameEsc::DismissPrompt : GameEsc::OpenSettings;
+}
+
 enum class DrawDistance {
     Off,
     Low,
