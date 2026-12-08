@@ -675,7 +675,9 @@ void tick_autosave() {
         signature += ec ? std::string("err") : std::to_string(size);
         signature.push_back(':');
         const auto stamp = std::filesystem::last_write_time(save, ec);
-        signature += ec ? std::string("err") : std::to_string(stamp.time_since_epoch().count());
+        /* libc++'s file clock count is not a type std::to_string accepts. */
+        const auto ticks = static_cast<long long>(stamp.time_since_epoch().count());
+        signature += ec ? std::string("err") : std::to_string(ticks);
         signature.push_back(';');
         ec.clear();
     }
