@@ -123,7 +123,7 @@ struct State {
     int paint_spin = 0;
     SpawnRequest spawns[8] = {};
     int spawn_count = 0;
-    std::string folder;
+    std::filesystem::path folder;
     double save_wait = 0;
     bool loaded = false;
 };
@@ -236,8 +236,9 @@ const char* kJunk[] = {
 } // namespace
 
 void reset() {
+    const bool held = g_disk_held;
     g = State{};
-    g_disk_held = false;
+    g_disk_held = held;
     g_external_edit = false;
     addon_feedback_reset();
 }
@@ -357,6 +358,10 @@ void note_external_edit() {
 
 bool disk_save_held() {
     return g_disk_held;
+}
+
+void release_disk_save() {
+    g_disk_held = false;
 }
 
 bool accept_contract(int index) {
@@ -966,6 +971,7 @@ bool start_collapse(int prize, double seconds) {
     return true;
 }
 void tick(double dt) {
+    std::lock_guard<std::recursive_mutex> lock(state_mutex());
     const double step = std::clamp(dt, 0.0, 0.1);
     if (g.rival_on) g.rival_time += step;
     if (g.delivery_on) g.delivery_time += step;
@@ -1557,15 +1563,19 @@ void bind_save_key(const std::string& key) {
         g_blobs[key] = serialize();
         g_unkeyed = false;
     } else if (g_bound_ready) {
-        g_blobs[g_bound_key] = serialize();
-        const std::string folder = g.folder;
+        if (!g_disk_held) {
+            g_blobs[g_bound_key] = serialize();
+        }
+        const std::filesystem::path folder = g.folder;
         reset();
         g.folder = folder;
         g.loaded = true;
         const auto found = g_blobs.find(key);
         if (found != g_blobs.end()) deserialize(found->second);
+    } else {
+        const auto found = g_blobs.find(key);
+        if (found != g_blobs.end()) deserialize(found->second);
     }
-    g.sunken = false;
     g_bound_key = key;
     g_bound_ready = true;
     g_flag_sig = 0;
@@ -1679,11 +1689,17 @@ std::string serialize() {
     return out.str();
 }
 
+void strip_cr(std::string& line) {
+    if (!line.empty() && line.back() == '\r') {
+        line.pop_back();
+    }
+}
+
 bool deserialize(const std::string& text) {
     const ToolHooks tools = g.tools;
     const auto track_count = g.track_count;
     const auto play = g.play;
-    const std::string folder = g.folder;
+    const std::filesystem::path folder = g.folder;
     const bool loaded = g.loaded;
     reset();
     g.tools = tools;
@@ -1694,6 +1710,7 @@ bool deserialize(const std::string& text) {
     std::istringstream in(text);
     std::string line;
     while (std::getline(in, line)) {
+        strip_cr(line);
         const auto eq = line.find('=');
         if (eq == std::string::npos) continue;
         const std::string key = line.substr(0, eq);
@@ -1762,10 +1779,10 @@ bool deserialize(const std::string& text) {
     return true;
 }
 
-bool save_to_folder(const std::string& folder) {
+bool save_to_folder(const std::filesystem::path& folder) {
+    std::lock_guard<std::recursive_mutex> lock(g_save_mu);
     if (g_disk_held) return true;
     if (folder.empty()) return false;
-    std::lock_guard<std::recursive_mutex> lock(g_save_mu);
     if (g_bound_ready) g_blobs[g_bound_key] = serialize();
     std::string text = serialize();
     if (g_blobs.size() > 1) {
@@ -1784,7 +1801,7 @@ bool save_to_folder(const std::string& folder) {
     const std::filesystem::path dest = std::filesystem::path(folder) / "remaster-addons-b.txt";
     const std::filesystem::path temp = std::filesystem::path(folder) / "remaster-addons-b.txt.tmp";
     {
-        std::ofstream out(temp);
+        std::ofstream out(temp, std::ios::binary);
         if (!out) return false;
         out << text;
         if (!out.good()) return false;
@@ -1795,8 +1812,8 @@ bool save_to_folder(const std::string& folder) {
     return true;
 }
 
-bool load_from_folder(const std::string& folder) {
-    std::ifstream in(std::filesystem::path(folder) / "remaster-addons-b.txt");
+bool load_from_folder(const std::filesystem::path& folder) {
+    std::ifstream in(folder / "remaster-addons-b.txt", std::ios::binary);
     if (!in) return false;
     std::stringstream buffer;
     buffer << in.rdbuf();
@@ -1817,6 +1834,7 @@ bool load_from_folder(const std::string& folder) {
         body.clear();
     };
     while (std::getline(lines, line)) {
+        strip_cr(line);
         if (line.rfind("@@", 0) == 0) {
             flush();
             key = line.substr(2);
@@ -1833,7 +1851,7 @@ bool load_from_folder(const std::string& folder) {
     return !g_blobs.empty();
 }
 
-void bind_save_folder(const std::string& folder) {
+void bind_save_folder(const std::filesystem::path& folder) {
     g.folder = folder;
     if (g.loaded || folder.empty()) return;
     load_from_folder(folder);

@@ -64,8 +64,12 @@ void reset_playback(Playback& play) {
     play = {};
 }
 
+constexpr int kMaxSectorsPerPull = 32;
+
 bool pull_voice_frames(Playback& play, int16_t* dst, size_t frames) {
     size_t filled = 0;
+    int sectors = 0;
+    bool capped = false;
     while (filled < frames) {
         if (play.decoded_pos >= play.decoded.size()) {
             play.decoded.clear();
@@ -73,9 +77,14 @@ bool pull_voice_frames(Playback& play, int16_t* dst, size_t frames) {
             if (play.sector >= play.sector_count) {
                 break;
             }
+            if (sectors >= kMaxSectorsPerPull) {
+                capped = true;
+                break;
+            }
             uint8_t raw[2352];
             const bool got = disc::read_raw_of(play.source, play.start_lba + play.sector, raw);
             play.sector++;
+            sectors++;
             if (!got) {
                 break;
             }
@@ -105,7 +114,9 @@ bool pull_voice_frames(Playback& play, int16_t* dst, size_t frames) {
     }
     if (filled < frames) {
         std::fill(dst + filled * 2, dst + frames * 2, 0);
-        play.voice = false;
+        if (!capped) {
+            play.voice = false;
+        }
     }
     return filled > 0;
 }

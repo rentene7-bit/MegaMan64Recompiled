@@ -245,6 +245,12 @@ void test_disc_and_audio(const std::filesystem::path& dir) {
     expect(audible, "cdda reaches the mixer");
     remaster::set_ps1_music_enabled(false);
     expect(!remaster::play_cdda_track(0), "cdda stays off when music is disabled");
+    {
+        std::ofstream map(dir / "voice_map.json");
+        map << "[{\"id\":1,\"stream\"]";
+    }
+    remaster::set_disc_path(cue_path);
+    expect(remaster::disc_report().loaded, "a truncated voice map does not hang disc load");
 
     const auto iso_path = dir / "game.iso";
     {
@@ -403,6 +409,19 @@ void test_presentation() {
     expect(again.buttons == pause, "Start works again after it was released");
     remaster::MenuCloseStep confirm = remaster::release_menu_close(false, jump, true, 0);
     expect((confirm.buttons & jump) == 0, "controller A is swallowed the same way");
+    const uint16_t buster = 0x4000;
+    const uint16_t look = 0x0001;
+    const uint16_t interact = 0x0004;
+    remaster::MenuCloseStep face = remaster::release_menu_close(false, buster | look | interact, true, 0, 0.8f, -0.6f, false);
+    expect(face.buttons == 0, "buster, look, and interact are swallowed when a menu closes");
+    expect(face.suppress_stick && face.x == 0.0f && face.y == 0.0f, "a deflected stick is swallowed when a menu closes");
+    remaster::MenuCloseStep centered = remaster::release_menu_close(false, 0, false, face.suppress, 0.0f, 0.0f, face.suppress_stick);
+    expect(!centered.suppress_stick, "a centered stick is allowed through");
+    const uint16_t rotated = remaster::apply_camera_stick(look, 0.8f, false);
+    expect((rotated & 0x0010) != 0 && (rotated & look) == 0, "the right stick rotates and does not also look");
+    const uint16_t looked = remaster::apply_camera_stick(look, 0.8f, true);
+    expect((looked & look) != 0 && (looked & 0x0010) != 0, "a Look button still looks while the stick rotates");
+    expect(remaster::apply_camera_stick(look, 0.1f, false) == look, "a light touch keeps Look and does not rotate");
 
     uint8_t matrix[64] = {};
     int16_t xx = 1;
@@ -822,6 +841,12 @@ void test_dev_room() {
     remaster::dev_room::note_key(kKeyDown);
     remaster::dev_room::note_key(kKeyReturn);
     expect(remaster::dev_room::line().find("Warp skipped") != std::string::npos, "warp explains that it was skipped");
+    expect(remaster::addon_config_save_held(), "a dev edit holds general.json");
+    expect(remaster::dev_room::note_key(remaster::dev_room::kKeyEscape), "escape closes the dev room");
+    expect(!remaster::dev_room::menu_open(), "escape leaves the dev room closed");
+    expect(!remaster::addon_config_save_held(), "closing the dev room releases the config hold");
+    remaster::addon_mark_config_dirty();
+    expect(remaster::addon_take_config_dirty(), "a change after the dev room can save");
 
     remaster::dev_room::set_enabled(false);
     expect(!remaster::dev_room::menu_open(), "clearing the flag closes the menu");
@@ -835,6 +860,7 @@ void test_dev_room() {
     remaster::dev_room::set_enabled(false);
     remaster::addon_reset();
     remaster::addons::reset();
+    remaster::addons::release_disk_save();
     remaster::addon_release_config_save();
 }
 
@@ -848,6 +874,18 @@ void test_autosave(const std::filesystem::path& dir) {
     remaster::set_app_folder(dir);
     remaster::tick_autosave();
     expect(std::filesystem::exists(dir / "autosave" / "slot0" / "saves" / "slot.bin"), "autosave copies a runtime save");
+    expect(!std::filesystem::exists(dir / "autosave" / "slot1"), "the first autosave does not invent an older slot");
+    remaster::request_field_save();
+    remaster::tick_autosave();
+    expect(!std::filesystem::exists(dir / "autosave" / "slot1"), "an unchanged save does not rotate the slots");
+    {
+        std::ofstream save(dir / "saves" / "slot.bin", std::ios::binary | std::ios::app);
+        save << "MORE";
+    }
+    remaster::request_field_save();
+    remaster::tick_autosave();
+    expect(std::filesystem::exists(dir / "autosave" / "slot1" / "saves" / "slot.bin"), "a changed save rotates only after the new copy exists");
+    expect(std::filesystem::exists(dir / "autosave" / "slot0" / "saves" / "slot.bin"), "the new copy lands in slot0");
 }
 
 } // namespace

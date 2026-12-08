@@ -131,7 +131,8 @@ bool sdl_event_filter(void* userdata, SDL_Event* event) {
                     keyevent->keysym.scancode == SDL_Scancode::SDL_SCANCODE_BACKSPACE) {
                     remaster::request_cutscene_skip();
                 }
-                if (!recompui::is_context_capturing_input() && keyevent->keysym.scancode == SDL_Scancode::SDL_SCANCODE_Q) {
+                /* Tab is not a default game button. Q stays Strafe Left. */
+                if (!recompui::is_context_capturing_input() && keyevent->keysym.scancode == SDL_Scancode::SDL_SCANCODE_TAB) {
                     remaster::set_weapon_wheel_open(!remaster::weapon_wheel_open());
                 }
                 if (!recompui::is_context_capturing_input() && keyevent->keysym.scancode == SDL_Scancode::SDL_SCANCODE_F6) {
@@ -229,9 +230,6 @@ bool sdl_event_filter(void* userdata, SDL_Event* event) {
             }
             if (event->cbutton.button == SDL_GameControllerButton::SDL_CONTROLLER_BUTTON_BACK) {
                 remaster::request_cutscene_skip();
-            }
-            if (event->cbutton.button == SDL_GameControllerButton::SDL_CONTROLLER_BUTTON_RIGHTSTICK) {
-                remaster::set_weapon_wheel_open(!remaster::weapon_wheel_open());
             }
             queue_if_enabled(event);
         }

@@ -113,18 +113,25 @@ bool recomp::get_n64_input(int controller_num, uint16_t* buttons_out, float* x_o
         cur_y = recomp::get_input_analog(keyboard_input_mappings[(size_t)GameInput::Y_AXIS_POS])
                 - recomp::get_input_analog(keyboard_input_mappings[(size_t)GameInput::Y_AXIS_NEG]) + joystick_y;
 
-        /* Right stick rotates the camera through the game's existing rotate buttons.
-         * The threshold is the same on every controller, so a light touch does not spin the view. */
+        /* Right stick rotates the camera. A real Look button still looks;
+         * the stick axis itself does not also hold Look. */
         float right_x = 0.0f;
         float right_y = 0.0f;
         recomp::get_right_analog(&right_x, &right_y);
-        constexpr float kCameraThreshold = 0.45f;
-        if (right_x <= -kCameraThreshold) {
-            cur_buttons |= 0x2000;
+        const auto look_index = static_cast<size_t>(GameInput::C_RIGHT);
+        bool look_button = false;
+        for (const recomp::InputField& field : keyboard_input_mappings[look_index]) {
+            if (field.input_type != 0 && recomp::get_input_digital(field)) {
+                look_button = true;
+            }
         }
-        if (right_x >= kCameraThreshold) {
-            cur_buttons |= 0x0010;
+        /* 3 is InputType::ControllerDigital in input.cpp. The axis binding is not a Look button. */
+        for (const recomp::InputField& field : controller_input_mappings[look_index]) {
+            if (field.input_type == 3 && recomp::get_input_digital(field)) {
+                look_button = true;
+            }
         }
+        cur_buttons = remaster::apply_camera_stick(cur_buttons, right_x, look_button);
         (void)right_y;
         if (remaster::aim_uses_gyro()) {
             float gyro_x = 0.0f;
@@ -145,11 +152,6 @@ bool recomp::get_n64_input(int controller_num, uint16_t* buttons_out, float* x_o
                 cur_y = std::clamp(cur_y + gyro_y, -1.0f, 1.0f);
             }
         }
-        if (remaster::dev_room::menu_open()) {
-            cur_buttons = 0;
-            cur_x = 0.0f;
-            cur_y = 0.0f;
-        }
         if (remaster::one_handed()) {
             const uint16_t rotate_left = cur_buttons & 0x2000;
             const uint16_t rotate_right = cur_buttons & 0x0010;
@@ -159,11 +161,16 @@ bool recomp::get_n64_input(int controller_num, uint16_t* buttons_out, float* x_o
 
     static bool menu_was_open = false;
     static uint16_t menu_suppress = 0;
+    static bool stick_suppress = false;
+    const bool menu_open = recomp::game_input_disabled() || remaster::dev_room::menu_open();
     const remaster::MenuCloseStep closed = remaster::release_menu_close(
-        recomp::game_input_disabled(), cur_buttons, menu_was_open, menu_suppress);
+        menu_open, cur_buttons, menu_was_open, menu_suppress, cur_x, cur_y, stick_suppress);
     menu_was_open = closed.was_open;
     menu_suppress = closed.suppress;
+    stick_suppress = closed.suppress_stick;
     cur_buttons = closed.buttons;
+    cur_x = closed.x;
+    cur_y = closed.y;
 
 #ifdef MM64R_RESEARCH
     if (mm64r::script_active()) {

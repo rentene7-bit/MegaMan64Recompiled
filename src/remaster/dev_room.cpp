@@ -115,11 +115,17 @@ void confirm_row() {
     g_pending.store(row + 1);
 }
 
+void release_config_hold() {
+    remaster::addon_release_config_save();
+}
+
 void toggle_menu() {
     const bool open = !g_open.load();
     g_open.store(open);
     if (open) {
         set_status("RAM only. Nothing is saved until you save.");
+    } else {
+        release_config_hold();
     }
 }
 
@@ -148,12 +154,16 @@ void note_launch(int argc, char** argv) {
 void set_enabled(bool on) {
     g_enabled.store(on);
     if (!on) {
+        const bool was_open = g_open.load();
         g_open.store(false);
         g_pending.store(0);
         g_invincible.store(false);
         g_back = false;
         g_stick = false;
         g_combo = false;
+        if (was_open) {
+            release_config_hold();
+        }
     }
 }
 
@@ -222,6 +232,7 @@ bool note_key(int scancode) {
     }
     if (scancode == kKeyEscape) {
         g_open.store(false);
+        release_config_hold();
         return true;
     }
     if (scancode == kKeyUp) {

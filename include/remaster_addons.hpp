@@ -2,6 +2,7 @@
 #define REMASTER_ADDONS_HPP
 
 #include <cstdint>
+#include <filesystem>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -415,9 +416,11 @@ CastUpdate update_cast(bool on_shore, uint16_t pressed, uint16_t held, uint16_t 
  * (func_8004BFB0). C-down is the action bit already used for fishing. */
 /* Area 0 is the opening ruin and the guild tower. The board is entrance 0. */
 bool guild_board(int area, int room);
-/* A dev-room write. Skips the next payout pass and stops the add-on file write. */
+/* A dev-room write. Skips the next payout pass and stops the add-on file write.
+ * reset() keeps the hold so a save-key change cannot write the edit. */
 void note_external_edit();
 bool disk_save_held();
+void release_disk_save();
 
 void on_field_action(int area, int room, uint16_t pressed);
 struct EliteApply {
@@ -433,9 +436,9 @@ bool take_disc_replay();
 std::vector<int> flag_writes();
 std::string serialize();
 bool deserialize(const std::string& text);
-bool save_to_folder(const std::string& folder);
-bool load_from_folder(const std::string& folder);
-void bind_save_folder(const std::string& folder);
+bool save_to_folder(const std::filesystem::path& folder);
+bool load_from_folder(const std::filesystem::path& folder);
+void bind_save_folder(const std::filesystem::path& folder);
 void bind_save_key(const std::string& key);
 bool take_flag_adopt();
 std::recursive_mutex& state_mutex();

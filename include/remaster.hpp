@@ -22,31 +22,67 @@ inline GameEsc game_esc(bool prompt_open) {
     return prompt_open ? GameEsc::DismissPrompt : GameEsc::OpenSettings;
 }
 
-/* Enter is Start, and controller A is both confirm and Jump. Esc and Back
- * close menus too. After a recomp menu closes, those buttons stay out of the
- * game until they are released, so the press that closed Settings does not
- * open the pause menu. */
-constexpr uint16_t kMenuCloseButtons = 0x8000u | 0x1000u;
+/* Enter is Start, and controller A is both confirm and Jump. Buster, Look,
+ * and Interact close menus too (Deck B is Look and Interact, Deck X is Buster).
+ * After a menu closes, those buttons and a deflected stick stay out of the
+ * game until they are released. */
+constexpr uint16_t kMenuCloseButtons = 0x8000u | 0x4000u | 0x1000u | 0x0004u | 0x0001u;
 struct MenuCloseStep {
     bool was_open = false;
     uint16_t suppress = 0;
     uint16_t buttons = 0;
+    bool suppress_stick = false;
+    float x = 0;
+    float y = 0;
 };
-inline MenuCloseStep release_menu_close(bool menu_open, uint16_t held, bool was_open, uint16_t suppress) {
+inline MenuCloseStep release_menu_close(bool menu_open, uint16_t held, bool was_open, uint16_t suppress, float x = 0, float y = 0, bool suppress_stick = false) {
     MenuCloseStep out;
+    out.x = x;
+    out.y = y;
     if (menu_open) {
         out.was_open = true;
         out.buttons = 0;
+        out.x = 0;
+        out.y = 0;
+        out.suppress_stick = true;
         return out;
     }
     if (was_open) {
         suppress = static_cast<uint16_t>(held & kMenuCloseButtons);
+        suppress_stick = true;
     }
     suppress = static_cast<uint16_t>(suppress & held);
+    if (suppress_stick) {
+        if (x > -0.25f && x < 0.25f && y > -0.25f && y < 0.25f) {
+            suppress_stick = false;
+        } else {
+            out.x = 0;
+            out.y = 0;
+        }
+    }
     out.was_open = false;
     out.suppress = suppress;
+    out.suppress_stick = suppress_stick;
     out.buttons = static_cast<uint16_t>(held & static_cast<uint16_t>(~suppress));
     return out;
+}
+
+/* Right stick X rotates the camera. The same axis is also the default Look
+ * binding, so a deflection that rotates does not also hold Look. A real Look
+ * button (East, or the keyboard binding) still looks. */
+inline uint16_t apply_camera_stick(uint16_t buttons, float right_x, bool look_button) {
+    constexpr float kCameraThreshold = 0.45f;
+    const bool camera = right_x <= -kCameraThreshold || right_x >= kCameraThreshold;
+    if (right_x <= -kCameraThreshold) {
+        buttons = static_cast<uint16_t>(buttons | 0x2000u);
+    }
+    if (right_x >= kCameraThreshold) {
+        buttons = static_cast<uint16_t>(buttons | 0x0010u);
+    }
+    if (camera && !look_button) {
+        buttons = static_cast<uint16_t>(buttons & ~0x0001u);
+    }
+    return buttons;
 }
 
 enum class DrawDistance {
