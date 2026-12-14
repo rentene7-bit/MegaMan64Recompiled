@@ -7,7 +7,7 @@ std::vector<zelda64::AreaWarps> zelda64::game_warps {
     { "Research build", {
         {
             0, "L + D-pad Up", {
-                "In game, not this menu",
+                zelda64::kResearchWarpNote,
             }
         },
     } },

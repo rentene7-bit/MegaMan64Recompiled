@@ -9,7 +9,15 @@
 #include "ultramodern/error_handling.hpp"
 #include "recomp_ui.h"
 #include "ui_context.h"
+#include "rml_text_cache.hpp"
 #include "../elements/ui_element.h"
+
+namespace {
+recompui::RmlTextCache& text_cache() {
+    static recompui::RmlTextCache cache;
+    return cache;
+}
+}
 
 // Hash implementations for ContextId and ResourceId.
 template <>
@@ -306,6 +314,7 @@ void recompui::destroy_all_contexts() {
 
     context_state.all_contexts.reset();
     context_state.documents_to_contexts.clear();
+    text_cache().clear();
 }
 
 void recompui::ContextId::open() {
@@ -435,29 +444,10 @@ void recompui::ContextId::process_updates() {
                 continue;
             }
 
-            struct RmlKey {
-                uint32_t context = 0;
-                uint32_t resource = 0;
-                const void* element = nullptr;
-                bool operator==(const RmlKey& other) const {
-                    return context == other.context && resource == other.resource && element == other.element;
-                }
-            };
-            struct RmlKeyHash {
-                size_t operator()(const RmlKey& key) const {
-                    size_t hash = std::hash<uint32_t>{}(key.context);
-                    hash ^= std::hash<uint32_t>{}(key.resource) + 0x9e3779b9u + (hash << 6) + (hash >> 2);
-                    hash ^= std::hash<const void*>{}(key.element) + 0x9e3779b9u + (hash << 6) + (hash >> 2);
-                    return hash;
-                }
-            };
-            static std::unordered_map<RmlKey, std::string, RmlKeyHash> rml_cache;
-            const RmlKey key{opened_context_id.slot_id, resource.slot_id, nullptr};
-            auto& cached = rml_cache[key];
-            if (cached == text) {
+            const recompui::RmlTextKey key{opened_context_id.slot_id, resource.slot_id, cur_resource->get()};
+            if (text_cache().already_set(key, text)) {
                 continue;
             }
-            cached = text;
             static_cast<Element*>(cur_resource->get())->base->SetInnerRML(text);
         }
         // Otherwise we use the element pointer, but we need to validate that it still exists before doing so.
@@ -465,25 +455,8 @@ void recompui::ContextId::process_updates() {
             // Scan the current resources to find the target element.
             for (const std::unique_ptr<Style>& cur_e : opened_context->resources) {
                 if (cur_e.get() == element_ptr) {
-                    struct RmlKey {
-                        uint32_t context = 0;
-                        const void* element = nullptr;
-                        bool operator==(const RmlKey& other) const {
-                            return context == other.context && element == other.element;
-                        }
-                    };
-                    struct RmlKeyHash {
-                        size_t operator()(const RmlKey& key) const {
-                            size_t hash = std::hash<uint32_t>{}(key.context);
-                            hash ^= std::hash<const void*>{}(key.element) + 0x9e3779b9u + (hash << 6) + (hash >> 2);
-                            return hash;
-                        }
-                    };
-                    static std::unordered_map<RmlKey, std::string, RmlKeyHash> rml_cache;
-                    const RmlKey key{opened_context_id.slot_id, element_ptr};
-                    auto& cached = rml_cache[key];
-                    if (cached != text) {
-                        cached = text;
+                    const recompui::RmlTextKey key{opened_context_id.slot_id, 0, element_ptr};
+                    if (!text_cache().already_set(key, text)) {
                         element_ptr->base->SetInnerRML(text);
                     }
                     break;

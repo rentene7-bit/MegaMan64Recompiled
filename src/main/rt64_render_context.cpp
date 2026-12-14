@@ -14,6 +14,7 @@
 #include "zelda_render.h"
 #include "recomp_ui.h"
 #include "remaster.hpp"
+#include "graphics_policy.hpp"
 #include "concurrentqueue.h"
 #ifdef MM64R_RESEARCH
 #include <cstdlib>
@@ -164,10 +165,9 @@ void set_application_user_config(RT64::Application* application, const ultramode
 
     application->userConfig.aspectRatio = to_rt64(config.ar_option);
     application->userConfig.antialiasing = to_rt64(config.msaa_option);
-    /* Linear filtering plus three-point sampling is the remaster look. It is
-     * cheaper than RT64's anti-aliased pixel scaling and is the same on every GPU. */
-    application->userConfig.filtering = RT64::UserConfiguration::Filtering::Linear;
-    application->userConfig.threePointFiltering = true;
+    /* Filtering and three-point sampling are not forced here. They stay on the
+     * graphics config, so a Deck GPU is not locked to the remaster look. */
+    static_assert(!remaster::renderer_forces_texture_filtering());
     application->userConfig.refreshRate = to_rt64(config.rr_option);
     application->userConfig.refreshRateTarget = config.rr_manual_value;
     application->userConfig.internalColorFormat = to_rt64(config.hpfb_option);
@@ -287,14 +287,18 @@ zelda64::renderer::RT64Context::RT64Context(uint8_t* rdram, ultramodern::rendere
             app->userConfig.graphicsAPI = RT64::UserConfiguration::GraphicsAPI::Metal;
             break;
         case ultramodern::renderer::GraphicsApi::Auto:
+            /* RT64's Automatic choice selects D3D12 on Windows. That path
+             * faults in amdxc64.dll on current AMD drivers, so Windows Auto
+             * stays on Vulkan. The D3D12 case above is unchanged. */
+            app->userConfig.graphicsAPI = remaster::auto_graphics_api(
 #if defined(_WIN32)
-            /* RT64's Automatic choice selects D3D12. That path faults in
-             * amdxc64.dll on current AMD Windows drivers. Auto uses Vulkan.
-             * The D3D12 case above is unchanged. */
-            app->userConfig.graphicsAPI = RT64::UserConfiguration::GraphicsAPI::Vulkan;
+                true
 #else
-            app->userConfig.graphicsAPI = RT64::UserConfiguration::GraphicsAPI::Automatic;
+                false
 #endif
+            ) == remaster::AutoGraphicsApi::Vulkan
+                ? RT64::UserConfiguration::GraphicsAPI::Vulkan
+                : RT64::UserConfiguration::GraphicsAPI::Automatic;
             break;
     }
 

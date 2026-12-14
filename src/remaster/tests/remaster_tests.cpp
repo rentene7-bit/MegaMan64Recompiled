@@ -1,4 +1,7 @@
 #include "remaster.hpp"
+#include "graphics_policy.hpp"
+#include "rml_text_cache.hpp"
+#include "zelda_debug.h"
 #include "remaster_flags.h"
 #include "remaster_guest.hpp"
 #include "dev_room.hpp"
@@ -355,6 +358,30 @@ void test_presentation() {
     expect((remaster::patch_flags() & REMASTER_FLAG_DRAW_DISTANCE) == 0, "draw distance defaults off");
     expect(remaster::fade_steps() == 4, "loading fades are trimmed");
     expect(remaster::bilerp_mode() == 2, "textures use full filtering");
+    expect(!remaster::renderer_forces_texture_filtering(), "RT64 filtering is not forced on every GPU");
+    expect(remaster::auto_graphics_api(true) == remaster::AutoGraphicsApi::Vulkan, "Windows Auto stays on Vulkan");
+    expect(remaster::auto_graphics_api(false) == remaster::AutoGraphicsApi::Automatic, "other platforms Auto stays Automatic");
+
+    recompui::RmlTextCache cache(2);
+    int first = 1;
+    int second = 2;
+    const recompui::RmlTextKey slot{1, 4, &first};
+    const recompui::RmlTextKey reused{1, 4, &second};
+    expect(!cache.already_set(slot, "Ready"), "the first text is written");
+    expect(cache.already_set(slot, "Ready"), "the same element skips the same text");
+    expect(!cache.already_set(reused, "Ready"), "a reused slot with a new element writes again");
+    expect(!cache.already_set(recompui::RmlTextKey{2, 1, &first}, "One"), "a third element still writes");
+    expect(cache.size() <= 2, "the text cache does not grow without a cap");
+
+    uint16_t word = 0xFFFF;
+    zelda64::AreaWarps placeholder{"Research build", {{0, "L + D-pad Up", {zelda64::kResearchWarpNote}}}};
+    expect(!zelda64::queueable_warp({placeholder}, 0, 0, 0, word), "the research note does not queue a warp");
+    expect(word == 0xFFFF, "a refused warp leaves the word alone");
+    zelda64::AreaWarps rooms{"Kattelox", {{0x12, "City", {"Gate", "Shop"}}}};
+    expect(zelda64::queueable_warp({rooms}, 0, 0, 1, word), "a listed room can queue a warp");
+    expect(word == static_cast<uint16_t>((0x12 << 8) | (1 << 4)), "the warp word is the scene and the entrance");
+    expect(!zelda64::queueable_warp({rooms}, 1, 0, 0, word), "an area past the list does not queue a warp");
+    expect(!zelda64::queueable_warp({rooms}, 0, 0, 9, word), "an entrance past the list does not queue a warp");
 
     int16_t start = 100;
     int16_t end = 900;

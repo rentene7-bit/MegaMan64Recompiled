@@ -7,9 +7,11 @@ std::atomic<uint16_t> pending_warp = 0xFFFF;
 std::atomic<uint32_t> pending_set_time = 0xFFFF;
 
 void zelda64::do_warp(int area, int scene, int entrance) {
-    (void)area;
-    (void)scene;
-    (void)entrance;
+    uint16_t word = 0xFFFF;
+    if (!queueable_warp(game_warps, area, scene, entrance, word)) {
+        return;
+    }
+    pending_warp.store(word);
 }
 
 extern "C" void recomp_get_pending_warp(uint8_t* rdram, recomp_context* ctx) {
