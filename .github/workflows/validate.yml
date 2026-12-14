@@ -383,15 +383,16 @@ jobs:
           path: |
             MegaMan64Recompiled.pdb
   build-macos:
-    # macos-14 was retired on 2026-11-02. macos-15 is arm64 and those runners
-    # are not acquired, so this job uses macos-15-intel. fail-fast is off so a
-    # Release failure does not cancel Debug before the runner starts.
-    runs-on: macos-15-intel
+    # macos-15-intel and macos-15 were both cancelled: no hosted runner was
+    # acquired within 15 minutes. macos-26 is the current Apple Silicon image
+    # (macos-latest). Intel jobs are not kept. Homebrew supplies SDL2, FreeType,
+    # and LLVM, because MacPorts 2.10.6 has no macOS 26 package.
+    runs-on: macos-26
     strategy:
       fail-fast: false
       matrix:
         type: [ Debug, Release ]
-    name: macos (x64, ${{ matrix.type }})
+    name: macos (arm64, ${{ matrix.type }})
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -401,17 +402,17 @@ jobs:
       - name: ccache
         uses: hendrikmuhs/ccache-action@v1.2
         with:
-          key: ${{ runner.os }}-z64re-ccache-${{ matrix.type }}
+          key: macos-arm64-z64re-ccache-${{ matrix.type }}-${{ inputs.N64RECOMP_COMMIT }}
       - name: Homebrew Setup
         run: |
-          brew install ninja
-          brew uninstall --ignore-dependencies libpng freetype
-      - name: MacPorts Setup
-        uses: melusina-org/setup-macports@v1
-        id: 'macports'
-        with:
-          parameters: '.github/macos/macports.yaml'
-
+          brew install ninja zlib sdl2 freetype llvm
+          python3 -c "import macholib" || python3 -m pip install --user macholib || python3 -m pip install --user --break-system-packages macholib
+          python3 -c "import macholib"
+          echo "arch=$(uname -m) brew=$(brew --prefix)"
+          test "$(uname -m)" = "arm64"
+          test -x /opt/homebrew/opt/llvm/bin/clang
+          test -x /opt/homebrew/opt/llvm/bin/ld.lld
+          test -x /opt/homebrew/opt/llvm/bin/llvm-ar
       - name: Get extra dependencies
         uses: actions/checkout@v4
         with:
@@ -428,11 +429,12 @@ jobs:
           git checkout ${{ inputs.N64RECOMP_COMMIT }}
           git submodule update --init --recursive
           
-          # enable ccache
-          export PATH="/usr/lib/ccache:/usr/local/opt/ccache/libexec:$PATH"
+          # enable ccache. Apple Silicon Homebrew is /opt/homebrew.
+          export PATH="/opt/homebrew/opt/ccache/libexec:/usr/local/opt/ccache/libexec:$PATH"
+          export CMAKE_PREFIX_PATH="/opt/homebrew"
           
           # Build N64Recomp & RSPRecomp
-          cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_MAKE_PROGRAM=ninja -G Ninja -S . -B cmake-build
+          cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_PREFIX_PATH=/opt/homebrew -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_MAKE_PROGRAM=ninja -G Ninja -S . -B cmake-build
           cmake --build cmake-build --config Release --target N64Recomp -j $(sysctl -n hw.ncpu)
           cmake --build cmake-build --config Release --target RSPRecomp -j $(sysctl -n hw.ncpu)
           
@@ -445,41 +447,60 @@ jobs:
           ./RSPRecomp aspMain.us.rev1.toml
       - name: Give dxc a real libz
         run: |
-          # x64 dxc-macos loads @rpath/zlib.net/v1/lib/libz.dylib. CMake adds the
-          # Xcode SDK to DYLD_LIBRARY_PATH, and that SDK only has a .tbd. /usr/lib
-          # is the dyld cache, not a file. Homebrew zlib is a real dylib.
-          brew install zlib
+          # The x64 libdxcompiler loads @rpath/zlib.net/v1/lib/libz.dylib. The
+          # arm64 copy is a universal dylib that links /usr/lib/libz.1.dylib.
+          # The Xcode SDK only has a .tbd, and /usr/lib is the dyld cache, so
+          # Homebrew's real dylib is linked into both places. Reject a .tbd.
           src=""
           for candidate in \
-            "$(brew --prefix zlib)/lib/libz.dylib" \
             "$(brew --prefix zlib)/lib/libz.1.dylib" \
-            /usr/local/opt/zlib/lib/libz.dylib \
+            "$(brew --prefix zlib)/lib/libz.dylib" \
+            /opt/homebrew/opt/zlib/lib/libz.1.dylib \
             /opt/homebrew/opt/zlib/lib/libz.dylib \
-            /opt/local/lib/libz.dylib \
-            /usr/lib/libz.dylib \
-            /usr/lib/libz.1.dylib
+            /usr/local/opt/zlib/lib/libz.dylib \
+            /opt/local/lib/libz.dylib
           do
-            if [ -e "$candidate" ]; then
+            if [ -f "$candidate" ] && file "$candidate" | grep -q "Mach-O"; then
               src="$candidate"
               break
             fi
           done
           if [ -z "$src" ]; then
-            echo "macOS libz was not found" >&2
+            echo "macOS libz dylib was not found" >&2
             exit 1
           fi
           echo "using $src"
-          ln -sfn "$src" lib/rt64/src/contrib/dxc/lib/x64/libz.dylib
-          mkdir -p lib/rt64/src/zlib.net/v1/lib
+          file "$src"
+          arm_lib="lib/rt64/src/contrib/dxc/lib/arm64"
+          x64_lib="lib/rt64/src/contrib/dxc/lib/x64"
+          mkdir -p "$arm_lib" "$x64_lib" lib/rt64/src/zlib.net/v1/lib
+          ln -sfn "$src" "$arm_lib/libz.dylib"
+          ln -sfn "$src" "$arm_lib/libz.1.dylib"
+          ln -sfn "$src" "$x64_lib/libz.dylib"
           ln -sfn "$src" lib/rt64/src/zlib.net/v1/lib/libz.dylib
+          # dxc-macos rpath is @executable_path/../lib, which is bin/lib.
+          mkdir -p lib/rt64/src/contrib/dxc/bin/lib
+          ln -sfn ../../lib/arm64/libdxcompiler.dylib lib/rt64/src/contrib/dxc/bin/lib/libdxcompiler.dylib
+          dxc="lib/rt64/src/contrib/dxc/bin/arm64/dxc-macos"
+          file "$dxc" | grep -q arm64
+          set +e
+          dxc_out=$(DYLD_LIBRARY_PATH="$PWD/$arm_lib" "$dxc" -help 2>&1)
+          set -e
+          printf '%s\n' "$dxc_out" | head -20
+          if printf '%s\n' "$dxc_out" | grep -q "Library not loaded"; then
+            echo "arm64 dxc did not load" >&2
+            exit 1
+          fi
       - name: Build MegaMan64Recomp
         run: |-
-          # enable ccache
-          export PATH="/usr/lib/ccache:/usr/local/opt/ccache/libexec:$PATH"
+          # enable ccache. Apple Silicon Homebrew is /opt/homebrew.
+          export PATH="/opt/homebrew/opt/ccache/libexec:/usr/local/opt/ccache/libexec:$PATH"
+          export CMAKE_PREFIX_PATH="/opt/homebrew"
+          export PKG_CONFIG_PATH="/opt/homebrew/lib/pkgconfig"
           
-          cmake -DCMAKE_BUILD_TYPE=${{ matrix.type }} -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_MAKE_PROGRAM=ninja -G Ninja -S . -B cmake-build \
-          -DPATCHES_LD=/opt/local/bin/ld.lld-mp-18 -DCMAKE_AR=/opt/local/bin/llvm-ar-mp-18 -DPATCHES_C_COMPILER=/opt/local/bin/clang-mp-18 \
-          -DCMAKE_OSX_ARCHITECTURES=x86_64
+          cmake -DCMAKE_BUILD_TYPE=${{ matrix.type }} -DCMAKE_PREFIX_PATH=/opt/homebrew -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_MAKE_PROGRAM=ninja -G Ninja -S . -B cmake-build \
+          -DPATCHES_LD=/opt/homebrew/opt/llvm/bin/ld.lld -DCMAKE_AR=/opt/homebrew/opt/llvm/bin/llvm-ar -DPATCHES_C_COMPILER=/opt/homebrew/opt/llvm/bin/clang \
+          -DCMAKE_OSX_ARCHITECTURES=arm64
           cmake --build cmake-build --config ${{ matrix.type }} --target MegaMan64Recompiled -j $(sysctl -n hw.ncpu)
       - name: Prepare Archive
         run: |
@@ -488,5 +509,5 @@ jobs:
       - name: Archive MegaMan64Recomp
         uses: actions/upload-artifact@v4
         with:
-          name: MegaMan64Recompiled-${{ runner.os }}-${{ matrix.type }}
+          name: MegaMan64Recompiled-${{ runner.os }}-arm64-${{ matrix.type }}
           path: MegaMan64Recompiled.zip
