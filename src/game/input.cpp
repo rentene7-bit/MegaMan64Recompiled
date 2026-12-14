@@ -5,6 +5,9 @@
 #include "ultramodern/ultramodern.hpp"
 #include "recomp.h"
 #include "recomp_input.h"
+#include "remaster.hpp"
+#include "addons.hpp"
+#include "dev_room.hpp"
 #include "zelda_config.h"
 #include "recomp_ui.h"
 #include "SDL.h"
@@ -158,6 +161,33 @@ bool sdl_event_filter(void* userdata, SDL_Event* event) {
                     set_scanned_input({(uint32_t)InputType::Keyboard, keyevent->keysym.scancode});
                 }
             } else {
+                if (!recompui::is_context_capturing_input() &&
+                    keyevent->keysym.scancode == SDL_Scancode::SDL_SCANCODE_BACKSPACE) {
+                    remaster::request_cutscene_skip();
+                }
+                /* Tab is not a default game button. Q stays Strafe Left. */
+                if (!recompui::is_context_capturing_input() && keyevent->keysym.scancode == SDL_Scancode::SDL_SCANCODE_TAB) {
+                    remaster::set_weapon_wheel_open(!remaster::weapon_wheel_open());
+                }
+                if (!recompui::is_context_capturing_input() && keyevent->keysym.scancode == SDL_Scancode::SDL_SCANCODE_F6) {
+                    remaster::addon_request_special();
+                }
+                if (!recompui::is_context_capturing_input() && keyevent->keysym.scancode == SDL_Scancode::SDL_SCANCODE_F7) {
+                    remaster::addon_request_cycle(1);
+                }
+                if (!recompui::is_context_capturing_input() && keyevent->keysym.scancode == SDL_Scancode::SDL_SCANCODE_F8) {
+                    remaster::addon_request_confirm();
+                }
+                if (!recompui::is_context_capturing_input() &&
+                    remaster::dev_room::note_key(keyevent->keysym.scancode)) {
+                    break;
+                }
+                if (!recompui::is_context_capturing_input() && keyevent->keysym.scancode == SDL_Scancode::SDL_SCANCODE_LEFTBRACKET) {
+                    remaster::request_weapon_cycle(-1);
+                }
+                if (!recompui::is_context_capturing_input() && keyevent->keysym.scancode == SDL_Scancode::SDL_SCANCODE_RIGHTBRACKET) {
+                    remaster::request_weapon_cycle(1);
+                }
                 if (!should_override_keystate(keyevent->keysym.scancode, static_cast<SDL_Keymod>(keyevent->keysym.mod))) {
                     queue_if_enabled(event);
                 }
@@ -245,6 +275,12 @@ bool sdl_event_filter(void* userdata, SDL_Event* event) {
                 set_scanned_input({(uint32_t)InputType::ControllerDigital, button_event->button});
             }
         } else {
+            if (remaster::dev_room::note_pad(event->cbutton.button, true)) {
+                break;
+            }
+            if (event->cbutton.button == SDL_GameControllerButton::SDL_CONTROLLER_BUTTON_BACK) {
+                remaster::request_cutscene_skip();
+            }
             queue_if_enabled(event);
         }
         break;
@@ -344,6 +380,7 @@ bool sdl_event_filter(void* userdata, SDL_Event* event) {
         recompui::drop_files(DropState.files_dropped);
         break;
     case SDL_EventType::SDL_CONTROLLERBUTTONUP:
+        remaster::dev_room::note_pad(event->cbutton.button, false);
         // Always queue button up events to avoid missing them during binding.
         recompui::queue_event(*event);
         break;
@@ -801,6 +838,8 @@ void recomp::apply_joystick_deadzone(float x_in, float y_in, float* x_out, float
 }
 
 void recomp::get_right_analog(float* x, float* y) {
+    /* The Deck camera stick is not the suppressed menu axis. Menu close still
+     * zeros the stick in get_n64_input until it recenters. */
     float x_val =
         controller_axis_state((SDL_GameControllerAxis::SDL_CONTROLLER_AXIS_RIGHTX + 1), false) -
         controller_axis_state(-(SDL_GameControllerAxis::SDL_CONTROLLER_AXIS_RIGHTX + 1), false);

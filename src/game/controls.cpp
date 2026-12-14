@@ -2,6 +2,12 @@
 
 #include "librecomp/helpers.hpp"
 #include "recomp_input.h"
+#include "remaster.hpp"
+#include "dev_room.hpp"
+#ifdef MM64R_RESEARCH
+#include "research.hpp"
+#endif
+#include "remaster_ui.h"
 #include "ultramodern/ultramodern.hpp"
 
 // Arrays that hold the mappings for every input for keyboard and controller respectively.
@@ -106,11 +112,80 @@ bool recomp::get_n64_input(int controller_num, uint16_t* buttons_out, float* x_o
 
         cur_y = recomp::get_input_analog(keyboard_input_mappings[(size_t)GameInput::Y_AXIS_POS])
                 - recomp::get_input_analog(keyboard_input_mappings[(size_t)GameInput::Y_AXIS_NEG]) + joystick_y;
+
+        /* Right stick rotates the camera. A real Look button still looks;
+         * the stick axis itself does not also hold Look. */
+        float right_x = 0.0f;
+        float right_y = 0.0f;
+        recomp::get_right_analog(&right_x, &right_y);
+        const auto look_index = static_cast<size_t>(GameInput::C_RIGHT);
+        bool look_button = false;
+        for (const recomp::InputField& field : keyboard_input_mappings[look_index]) {
+            if (field.input_type != 0 && recomp::get_input_digital(field)) {
+                look_button = true;
+            }
+        }
+        /* 3 is InputType::ControllerDigital in input.cpp. The axis binding is not a Look button. */
+        for (const recomp::InputField& field : controller_input_mappings[look_index]) {
+            if (field.input_type == 3 && recomp::get_input_digital(field)) {
+                look_button = true;
+            }
+        }
+        cur_buttons = remaster::apply_camera_stick(cur_buttons, right_x, look_button);
+        (void)right_y;
+        if (remaster::aim_uses_gyro()) {
+            float gyro_x = 0.0f;
+            float gyro_y = 0.0f;
+            recomp::get_gyro_deltas(&gyro_x, &gyro_y);
+            gyro_x = remaster::soften_aim(gyro_x);
+            gyro_y = remaster::soften_aim(gyro_y);
+            if (gyro_x <= -0.75f) {
+                cur_buttons |= 0x2000;
+            }
+            if (gyro_x >= 0.75f) {
+                cur_buttons |= 0x0010;
+            }
+            /* C-right is the game's look button. While it is held, gyro moves the stick
+             * so look mode can aim. It does not replace the stick during normal movement. */
+            if ((cur_buttons & 0x0001u) != 0) {
+                cur_x = std::clamp(cur_x + gyro_x, -1.0f, 1.0f);
+                cur_y = std::clamp(cur_y + gyro_y, -1.0f, 1.0f);
+            }
+        }
+        if (remaster::one_handed()) {
+            const uint16_t rotate_left = cur_buttons & 0x2000;
+            const uint16_t rotate_right = cur_buttons & 0x0010;
+            cur_buttons = static_cast<uint16_t>((cur_buttons & ~0x2010u) | (rotate_left ? 0x0010u : 0) | (rotate_right ? 0x2000u : 0));
+        }
     }
+
+    static bool menu_was_open = false;
+    static uint16_t menu_suppress = 0;
+    static bool stick_suppress = false;
+    const bool menu_open = recomp::game_input_disabled() || remaster::dev_room::menu_open();
+    const remaster::MenuCloseStep closed = remaster::release_menu_close(
+        menu_open, cur_buttons, menu_was_open, menu_suppress, cur_x, cur_y, stick_suppress);
+    menu_was_open = closed.was_open;
+    menu_suppress = closed.suppress;
+    stick_suppress = closed.suppress_stick;
+    cur_buttons = closed.buttons;
+    cur_x = closed.x;
+    cur_y = closed.y;
+
+#ifdef MM64R_RESEARCH
+    if (mm64r::script_active()) {
+        mm64r::apply_input(&cur_buttons, &cur_x, &cur_y);
+    }
+#endif
+
+    remaster_ui::on_game_buttons(cur_buttons);
 
     *buttons_out = cur_buttons;
     *x_out = std::clamp(cur_x, -1.0f, 1.0f);
     *y_out = std::clamp(cur_y, -1.0f, 1.0f);
+    if (remaster::speedrun_active()) {
+        remaster::record_ghost_sample(cur_buttons, static_cast<int8_t>(*x_out * 127.0f), static_cast<int8_t>(*y_out * 127.0f));
+    }
 
     return true;
 }

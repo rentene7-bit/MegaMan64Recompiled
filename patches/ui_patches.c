@@ -3,6 +3,8 @@
 #include "ui_patches.h"
 #include "gfx_patches.h"
 #include "common_structs.h"
+#include "life_gauge.h"
+#include "tag_helper.h"
 
 static U32ValueHashmapHandle recompUIMap;
 static _Bool recompUIMapInitialized = 0;
@@ -103,7 +105,8 @@ RECOMP_PATCH void func_80049CCC_250CC(uiElemData *arg0_elemData, s32 arg1_xOffse
     UiElementGeneric *element_generic;
 
     element_generic = D_8019A7A8_175BA8;
-    D_8019A7A8_175BA8 = element_generic + sizeof(element_generic);
+    /* One element. sizeof(the pointer) is 4 and skips three slots the walker still draws. */
+    D_8019A7A8_175BA8 = (void *) ((char *) element_generic + UI_ELEMENT_BYTES);
 
     spriteSizeX = arg0_elemData->xySpriteSize.xSpriteSize;
     spriteSizeY = arg0_elemData->xySpriteSize.ySpriteSize;
@@ -169,9 +172,11 @@ RECOMP_PATCH void func_8002E16C_956C(UiElementGeneric *elemData) {
     u32 xPos;
     UiElementGeneric uiElement;
 
-    //@recomp push scissor for widescreen
+    //@recomp push scissor for widescreen. Skip interpolation so a previous
+    // frame's rect is not drawn again beside this one.
     gEXPushScissor(D_801A90F0_1844F0++);
     gEXSetScissor(D_801A90F0_1844F0++, G_SC_NON_INTERLACE, G_EX_ORIGIN_LEFT, G_EX_ORIGIN_RIGHT, 0, 0, 0, SCREEN_HEIGHT);
+    gEXMatrixGroupSkipAll(D_801A90F0_1844F0++, G_EX_ID_IGNORE, G_EX_PUSH, G_MTX_MODELVIEW, G_EX_EDIT_NONE);
 
     uiElement = *elemData;
     if ((uiElement.ulxOffset < 0) && (uiElement.urxOffset < 0)) {
@@ -222,6 +227,7 @@ RECOMP_PATCH void func_8002E16C_956C(UiElementGeneric *elemData) {
     }
     //@recomp remove ui key and pop scissor
     recomp_erase_ui_key(elemData);
+    gEXPopMatrixGroup(D_801A90F0_1844F0++, G_MTX_MODELVIEW);
     gEXPopScissor(D_801A90F0_1844F0++);
     return;
 }
@@ -337,6 +343,13 @@ RECOMP_PATCH void func_80048C7C_2407C(void) {
     BossHealthBarData *bossPtr;
     BossHealthBarData *bossPtr2;
     s32 bossIndex;
+    u32 saved_tag;
+    /* func_8003C208 and the walking states each submit a gauge before the
+     * next present. A static local here does not survive recompilation, so
+     * the once-per-present check lives in host memory. */
+    if (!remaster_begin_life_gauge()) {
+        return;
+    }
 
     func_80049204_24604(&D_801BC684_197A84);
 
@@ -455,6 +468,10 @@ RECOMP_PATCH void func_80048C7C_2407C(void) {
 
     //@recomp init UI hashmap
     recomp_init_ui_map();
+    /* Do not inherit the player tag. Vertex interpolation would keep the
+     * previous frames' gauge meshes, which still have the old health. */
+    saved_tag = gCurrGfxTag;
+    gCurrGfxTag = 0;
 
     if (D_801BC660_197A60.status & 1) {
         func_800490F4_244F4(&D_801BC660_197A60);
@@ -499,6 +516,7 @@ RECOMP_PATCH void func_80048C7C_2407C(void) {
         func_80049B38_24F38(&D_801BC714_197B14);
         gCurrentUIElement = 0;
     }
+    gCurrGfxTag = saved_tag;
 }
 
 extern s8 D_801BC3E8_1977E8;
