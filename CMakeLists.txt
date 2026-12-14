@@ -471,8 +471,15 @@ if (${WIN32})
     add_compile_definitions(NOMINMAX)
 else()
     if (APPLE)
-        # Apple's binary is universal, so it'll work on both x86_64 and arm64
-        set (DXC "DYLD_LIBRARY_PATH=${PROJECT_SOURCE_DIR}/lib/rt64/src/contrib/dxc/lib/arm64" "${PROJECT_SOURCE_DIR}/lib/rt64/src/contrib/dxc/bin/arm64/dxc-macos")
+        # The arm64 dxc-macos is a universal binary. An arm64 configure uses
+        # that copy. An x86_64 configure uses the x64 copy, which needs the
+        # Homebrew libz linked at zlib.net/v1/lib.
+        if(CMAKE_OSX_ARCHITECTURES MATCHES "(^|;)arm64($|;)" OR NOT CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|amd64|AMD64")
+            set(_MM64_DXC_ARCH "arm64")
+        else()
+            set(_MM64_DXC_ARCH "x64")
+        endif()
+        set (DXC "DYLD_LIBRARY_PATH=${PROJECT_SOURCE_DIR}/lib/rt64/src/contrib/dxc/lib/${_MM64_DXC_ARCH}" "${PROJECT_SOURCE_DIR}/lib/rt64/src/contrib/dxc/bin/${_MM64_DXC_ARCH}/dxc-macos")
         if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|amd64|AMD64")
             set(SPIRVCROSS "DYLD_LIBRARY_PATH=${PROJECT_SOURCE_DIR}/lib/rt64/src/contrib/spirv-cross/lib/x64" "${PROJECT_SOURCE_DIR}/lib/rt64//src/contrib/spirv-cross/bin/x64/spirv-cross")
         else()
